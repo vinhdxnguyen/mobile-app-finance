@@ -120,24 +120,65 @@
   // The list of stock contracts, looked up at most once a day: { NVDA: 'NVDAUSDT', ... }.
   // A contract counts as a stock when Binance marks it as TradFi or equity, or when its base is a well-known stock ticker.
   let bfListP = null;
+  // Binance lists stock contracts with contractType TRADIFI_PERPETUAL and underlyingType EQUITY (or HK_EQUITY and the like).
+  // Commodities and currencies share that contract type, so they are left out.
   function bfIsStock(x) {
-    if (!x || x.contractType !== 'PERPETUAL' || x.quoteAsset !== 'USDT' || x.status !== 'TRADING' || METALS[x.baseAsset]) return false;
-    const tag = String(x.underlyingType || '') + ' ' + (Array.isArray(x.underlyingSubType) ? x.underlyingSubType.join(' ') : '');
-    return /trad|equit|stock|share/i.test(tag) || (!!STOCK_NAMES[x.baseAsset] && !NAMES[x.baseAsset]);
+    const ct = String((x && x.contractType) || '').toUpperCase();
+    if (!x || !/PERPETUAL/.test(ct) || x.quoteAsset !== 'USDT' || x.status !== 'TRADING' || METALS[x.baseAsset]) return false;
+    const tag = (String(x.underlyingType || '') + ' ' + (Array.isArray(x.underlyingSubType) ? x.underlyingSubType.join(' ') : '')).toUpperCase();
+    if (/COMMODIT|\bFX\b|FOREX|INDEX/.test(tag)) return false;
+    return /TRADIFI/.test(ct) || /EQUIT|STOCK|SHARE/.test(tag);
+  }
+  // What this phone last saw from Binance, shown under Settings so a failure can be read off the screen.
+  const bfDiag = { list: 'Not tried yet.', ticker: '' };
+  const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  function errText(e) {
+    if (!e) return 'unknown error';
+    if (e.name === 'AbortError') return 'no answer within 20 seconds';
+    if (e.status) return 'HTTP ' + e.status + (e.message && e.message !== 'HTTP ' + e.status ? ', ' + e.message : '');
+    return (e.message || String(e)) + ' (blocked, offline or refused by the browser)';
+  }
+  function renderDiag() {
+    const el = document.getElementById('bfDiag');
+    if (el) el.textContent = 'Binance stock list: ' + bfDiag.list + (bfDiag.ticker ? ' Last stock price request: ' + bfDiag.ticker : '');
+  }
+  function listNote(list, at, saved) {
+    const n = Object.keys(list).length;
+    return (saved ? 'saved at ' : 'loaded at ') + hhmm(at) + ', ' + n + ' stock contract' + (n === 1 ? '' : 's') + (list.NVDA ? ', NVDA is ' + list.NVDA + '.' : ', NVDA is not among them.');
   }
   function bfStocks() {
-    const c = store.get('pm.bfstocks', null);
-    if (c && c.list && Date.now() - c.at < DAY) return Promise.resolve(c.list);
+    const c = store.get(BF_KEY, null);
+    if (c && c.list && Date.now() - c.at < DAY) { bfDiag.list = listNote(c.list, c.at, true); renderDiag(); return Promise.resolve(c.list); }
     if (!bfListP) bfListP = getJSON(BF + '/exchangeInfo', 20000).then(j => {
       const list = {};
       (j.symbols || []).forEach(x => { if (bfIsStock(x)) list[x.baseAsset] = x.symbol; });
-      store.set('pm.bfstocks', { at: Date.now(), list });
+      if (!Object.keys(list).length) {
+        const types = {};
+        (j.symbols || []).forEach(x => { types[x.contractType] = 1; });
+        bfDiag.list = 'loaded at ' + hhmm(Date.now()) + ' but no stock contracts found. Contract types seen: ' + Object.keys(types).join(', ') + '.';
+        renderDiag();
+        throw new Error('no stock contracts');
+      }
+      store.set(BF_KEY, { at: Date.now(), list });
+      bfDiag.list = listNote(list, Date.now(), false); renderDiag();
       return list;
-    }).catch(e => { if (c && c.list) return c.list; throw e; }).finally(() => { bfListP = null; });
+    }).catch(e => {
+      if (e.message !== 'no stock contracts') { bfDiag.list = 'failed at ' + hhmm(Date.now()) + ': ' + errText(e) + '.'; renderDiag(); }
+      if (c && c.list) return c.list;
+      bfFailed = true;
+      throw e;
+    }).finally(() => { bfListP = null; });
     return bfListP;
   }
-  let bfList = (store.get('pm.bfstocks', null) || {}).list || null, bfTried = 0;
-  const bfPair = a => (a.kind === 'stock' && bfList && bfList[a.sym]) || null;
+  const BF_KEY = 'pm.bfstocks2'; // new name, so a list saved by the first preview is not reused
+  let bfList = (store.get(BF_KEY, null) || {}).list || null, bfTried = 0, bfFailed = false;
+  const bfDead = {};
+  // Without a list (it could not be loaded), a well-known stock still tries SYMBOL+USDT directly until that fails.
+  const bfPair = a => {
+    if (a.kind !== 'stock') return null;
+    if (bfList) return bfList[a.sym] || null;
+    return bfFailed && STOCK_NAMES[a.sym] && !bfDead[a.sym] ? a.sym + 'USDT' : null;
+  };
   async function bfRefresh() { try { bfList = await bfStocks(); } catch (e) { /* keep what we have */ } return bfList; }
 
   // Binance spot crypto list for the Add suggestions, looked up at most once a day.
@@ -305,7 +346,7 @@
         const kk = k || 1;
         const sc = b => ({ t: b.t, o: b.o * kk, h: b.h * kk, l: b.l * kk, c: b.c * kk, v: b.v });
         h = { daily: d.map(sc), weekly: w.map(sc), monthly: (m || monthsFromDaily(d)).map(sc), src: k ? 'PAXG gold token on Binance, shifted ' + ((k - 1) * 100).toFixed(2) + '% to match spot gold' : 'PAXG gold token on Binance (not shifted to spot)' };
-      } else if (await bfRefresh() && bfPair(asset)) {
+      } else if ((await bfRefresh(), bfPair(asset))) {
         const pair = bfPair(asset);
         const [d, w, m] = await Promise.all([bfKlines(pair, '1d', 1500), bfKlines(pair, '1w', 1000), bfKlines(pair, '1M', 1000).catch(() => null)]);
         h = { daily: d, weekly: w, monthly: m || monthsFromDaily(d), src: 'Binance ' + pair + ' contract, the ' + asset.sym + ' token price', bf: true };
@@ -383,8 +424,13 @@
     if (!bfList && state.list.some(a => a.kind === 'stock') && Date.now() - bfTried > 60e3) { bfTried = Date.now(); await bfRefresh(); } // try again about once a minute
     const bfs = state.list.filter(a => bfPair(a));
     if (bfs.length) {
-      const got = await Promise.all(bfs.map(a => bfTicker(bfPair(a)).then(x => [a, x]).catch(() => null)));
-      got.forEach(g => { if (g && isFinite(g[1].price)) { setLive(g[0].id, { price: g[1].price, chg: g[1].chg, src: 'Binance ' + bfPair(g[0]) + ' contract', bf: true }); ok = true; } });
+      const got = await Promise.all(bfs.map(a => bfTicker(bfPair(a)).then(x => [a, x]).catch(e => {
+        bfDiag.ticker = bfPair(a) + ' failed at ' + hhmm(Date.now()) + ': ' + errText(e) + '.';
+        if (!bfList) bfDead[a.sym] = true; // the guessed contract does not answer: go back to Twelve Data
+        return null;
+      })));
+      got.forEach(g => { if (g && isFinite(g[1].price)) { setLive(g[0].id, { price: g[1].price, chg: g[1].chg, src: 'Binance ' + bfPair(g[0]) + ' contract', bf: true }); ok = true; bfDiag.ticker = bfPair(g[0]) + ' answered ' + g[1].price + ' at ' + hhmm(Date.now()) + '.'; } });
+      renderDiag();
     }
     if (gold && state.goldTokenOnly && state.paxg) {
       setLive(gold.id, { price: state.paxg.price, chg: state.paxg.chg, src: 'Binance PAXG token' });
