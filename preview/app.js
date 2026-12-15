@@ -45,6 +45,7 @@
     const out = v.filter(a => a && typeof a.id === 'string' && typeof a.sym === 'string' && /^(crypto|gold|stock)$/.test(a.kind));
     return out.length ? out : null;
   }
+  const hadList = !!goodList(store.get('pm.list', null));
   const state = {
     list: goodList(store.get('pm.list', null)) || DEFAULT_LIST.slice(),
     sel: store.get('pm.sel', null),
@@ -61,6 +62,14 @@
     todo.forEach(id => { if (!state.list.some(a => a.id === id)) { const d = DEFAULT_LIST.find(a => a.id === id); if (d) state.list.push(Object.assign({}, d)); } });
     store.set('pm.list', state.list);
     store.set('pm.addedOnce', done.concat(todo));
+  })();
+  // Open a newly added default once, so it is not hidden at the end of the strip.
+  (function showNewOnce() {
+    let seen = store.get('pm.seenNew', []);
+    if (!Array.isArray(seen)) seen = [];
+    const id = ADD_ONCE.find(x => !seen.includes(x) && state.list.some(a => a.id === x));
+    if (id && hadList) { state.sel = id; state.scrollTo = id; store.set('pm.sel', id); }
+    store.set('pm.seenNew', seen.concat(ADD_ONCE.filter(x => !seen.includes(x))));
   })();
   if (!state.list.some(a => a.id === state.sel)) state.sel = state.list[0] ? state.list[0].id : null;
 
@@ -483,6 +492,11 @@
         '<span class="chip-px num">' + (lv ? fmt(lv.price) : '…') + '</span>' +
         '<span class="chip-chg num ' + (chg == null ? '' : chg >= 0 ? 'up' : 'dn') + '">' + (chg == null ? '&nbsp;' : pct(chg, 2)) + '</span></button>';
     }).join('') + '<button type="button" class="chip add" id="openAdd"><span class="chip-sym">Add</span><span class="chip-px">+</span><span class="chip-chg">&nbsp;</span></button>';
+    if (state.scrollTo) {
+      const c = el.querySelector('[data-id="' + state.scrollTo + '"]');
+      state.scrollTo = null;
+      if (c) el.scrollLeft = Math.max(0, c.offsetLeft - el.offsetLeft - 8);
+    }
   }
 
   // ---------- render: head ----------
