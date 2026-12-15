@@ -10,7 +10,7 @@ For research only. This is not financial advice.
 - `core.js`: the indicator and level maths
 - `app.js`: price loading, the chart and the screen
 - `snapshot.json`: saved prices from 14 December 2026, used when the price sources cannot be reached
-- `manifest.webmanifest`, `icon.svg`, `favicon-32.png`, `icon-180.png`, `icon-192.png`, `icon-512.png`: the app icon (green candlesticks) for bookmarks and the Home Screen
+- `manifest.webmanifest`, `price-monitor-icon.svg`, `price-monitor-32.png`, `price-monitor-180.png`, `price-monitor-192.png`, `price-monitor-512.png`: the app icon (green candlesticks) for bookmarks and the Home Screen
 
 ## Price sources (all free)
 
