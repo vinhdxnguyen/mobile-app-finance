@@ -17,8 +17,11 @@
     { id: 'crypto:ETH', kind: 'crypto', sym: 'ETH', name: 'Ethereum' },
     { id: 'crypto:LINK', kind: 'crypto', sym: 'LINK', name: 'Chainlink' },
     { id: 'gold:XAU', kind: 'gold', sym: 'XAU', name: 'Gold' },
-    { id: 'stock:AAPL', kind: 'stock', sym: 'AAPL', name: 'Apple' }
+    { id: 'stock:AAPL', kind: 'stock', sym: 'AAPL', name: 'Apple' },
+    { id: 'stock:NVDA', kind: 'stock', sym: 'NVDA', name: 'Nvidia' }
   ];
+  // Added once to watchlists saved before they were defaults; removing one keeps it off.
+  const ADD_ONCE = ['stock:NVDA'];
   const NAMES = { BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', BNB: 'BNB', XRP: 'XRP', ADA: 'Cardano', DOGE: 'Dogecoin', LINK: 'Chainlink', AVAX: 'Avalanche', TON: 'Toncoin', DOT: 'Polkadot', LTC: 'Litecoin', TRX: 'Tron', UNI: 'Uniswap', NEAR: 'Near', SUI: 'Sui', AAVE: 'Aave' };
   // Names people type instead of a symbol.
   const CRYPTO_ALIAS = { BITCOIN: 'BTC', ETHEREUM: 'ETH', ETHER: 'ETH', CHAINLINK: 'LINK', SOLANA: 'SOL', RIPPLE: 'XRP', CARDANO: 'ADA', DOGECOIN: 'DOGE', AVALANCHE: 'AVAX', TONCOIN: 'TON', BINANCECOIN: 'BNB', POLKADOT: 'DOT', LITECOIN: 'LTC', TRON: 'TRX', UNISWAP: 'UNI' };
@@ -42,6 +45,7 @@
     const out = v.filter(a => a && typeof a.id === 'string' && typeof a.sym === 'string' && /^(crypto|gold|stock)$/.test(a.kind));
     return out.length ? out : null;
   }
+  const hadList = !!goodList(store.get('pm.list', null));
   const state = {
     list: goodList(store.get('pm.list', null)) || DEFAULT_LIST.slice(),
     sel: store.get('pm.sel', null),
@@ -50,6 +54,23 @@
     snapshot: null,
     lastOk: 0
   };
+  (function addOnce() {
+    let done = store.get('pm.addedOnce', []);
+    if (!Array.isArray(done)) done = [];
+    const todo = ADD_ONCE.filter(id => !done.includes(id));
+    if (!todo.length) return;
+    todo.forEach(id => { if (!state.list.some(a => a.id === id)) { const d = DEFAULT_LIST.find(a => a.id === id); if (d) state.list.push(Object.assign({}, d)); } });
+    store.set('pm.list', state.list);
+    store.set('pm.addedOnce', done.concat(todo));
+  })();
+  // Open a newly added default once, so it is not hidden at the end of the strip.
+  (function showNewOnce() {
+    let seen = store.get('pm.seenNew', []);
+    if (!Array.isArray(seen)) seen = [];
+    const id = ADD_ONCE.find(x => !seen.includes(x) && state.list.some(a => a.id === x));
+    if (id && hadList) { state.sel = id; state.scrollTo = id; store.set('pm.sel', id); }
+    store.set('pm.seenNew', seen.concat(ADD_ONCE.filter(x => !seen.includes(x))));
+  })();
   if (!state.list.some(a => a.id === state.sel)) state.sel = state.list[0] ? state.list[0].id : null;
 
   // ---------- network ----------
@@ -82,6 +103,96 @@
     const out = {};
     (Array.isArray(j) ? j : [j]).forEach(x => { out[x.symbol] = { price: +x.lastPrice, chg: +x.priceChangePercent }; });
     return out;
+  }
+
+  // Binance stock contracts (USDT perpetuals that follow a US stock, no key). They trade around the clock.
+  const BF = 'https://fapi.binance.com/fapi/v1';
+  const METALS = { XAU: 1, XAG: 1, XPT: 1, XPD: 1 };
+  async function bfKlines(pair, interval, limit) {
+    const j = await getJSON(BF + '/klines?symbol=' + encodeURIComponent(pair) + '&interval=' + interval + '&limit=' + limit, 20000);
+    const now = Date.now();
+    return j.filter(k => k[6] < now).map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
+  }
+  async function bfTicker(pair) {
+    const x = await getJSON(BF + '/ticker/24hr?symbol=' + encodeURIComponent(pair));
+    return { price: +x.lastPrice, chg: +x.priceChangePercent };
+  }
+  // The list of stock contracts, looked up at most once a day: { NVDA: 'NVDAUSDT', ... }.
+  // A contract counts as a stock when Binance marks it as TradFi or equity, or when its base is a well-known stock ticker.
+  let bfListP = null;
+  // Binance lists stock contracts with contractType TRADIFI_PERPETUAL and underlyingType EQUITY (or HK_EQUITY and the like).
+  // Commodities and currencies share that contract type, so they are left out.
+  function bfIsStock(x) {
+    const ct = String((x && x.contractType) || '').toUpperCase();
+    if (!x || !/PERPETUAL/.test(ct) || x.quoteAsset !== 'USDT' || x.status !== 'TRADING' || METALS[x.baseAsset]) return false;
+    const tag = (String(x.underlyingType || '') + ' ' + (Array.isArray(x.underlyingSubType) ? x.underlyingSubType.join(' ') : '')).toUpperCase();
+    if (/COMMODIT|\bFX\b|FOREX|INDEX/.test(tag)) return false;
+    return /TRADIFI/.test(ct) || /EQUIT|STOCK|SHARE/.test(tag);
+  }
+  // What this phone last saw from Binance, shown under Settings so a failure can be read off the screen.
+  const bfDiag = { list: 'Not tried yet.', ticker: '' };
+  const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  function errText(e) {
+    if (!e) return 'unknown error';
+    if (e.name === 'AbortError') return 'no answer within 20 seconds';
+    if (e.status) return 'HTTP ' + e.status + (e.message && e.message !== 'HTTP ' + e.status ? ', ' + e.message : '');
+    return (e.message || String(e)) + ' (blocked, offline or refused by the browser)';
+  }
+  function renderDiag() {
+    const el = document.getElementById('bfDiag');
+    if (el) el.textContent = 'Binance stock list: ' + bfDiag.list + (bfDiag.ticker ? ' Last stock price request: ' + bfDiag.ticker : '');
+  }
+  function listNote(list, at, saved) {
+    const n = Object.keys(list).length;
+    return (saved ? 'saved at ' : 'loaded at ') + hhmm(at) + ', ' + n + ' stock contract' + (n === 1 ? '' : 's') + (list.NVDA ? ', NVDA is ' + list.NVDA + '.' : ', NVDA is not among them.');
+  }
+  function bfStocks() {
+    const c = store.get(BF_KEY, null);
+    if (c && c.list && Date.now() - c.at < DAY) { bfDiag.list = listNote(c.list, c.at, true); renderDiag(); return Promise.resolve(c.list); }
+    if (!bfListP) bfListP = getJSON(BF + '/exchangeInfo', 20000).then(j => {
+      const list = {};
+      (j.symbols || []).forEach(x => { if (bfIsStock(x)) list[x.baseAsset] = x.symbol; });
+      if (!Object.keys(list).length) {
+        const types = {};
+        (j.symbols || []).forEach(x => { types[x.contractType] = 1; });
+        bfDiag.list = 'loaded at ' + hhmm(Date.now()) + ' but no stock contracts found. Contract types seen: ' + Object.keys(types).join(', ') + '.';
+        renderDiag();
+        throw new Error('no stock contracts');
+      }
+      store.set(BF_KEY, { at: Date.now(), list });
+      bfDiag.list = listNote(list, Date.now(), false); renderDiag();
+      return list;
+    }).catch(e => {
+      if (e.message !== 'no stock contracts') { bfDiag.list = 'failed at ' + hhmm(Date.now()) + ': ' + errText(e) + '.'; renderDiag(); }
+      if (c && c.list) return c.list;
+      bfFailed = true;
+      throw e;
+    }).finally(() => { bfListP = null; });
+    return bfListP;
+  }
+  const BF_KEY = 'pm.bfstocks2'; // new name, so a list saved by the first preview is not reused
+  let bfList = (store.get(BF_KEY, null) || {}).list || null, bfTried = 0, bfFailed = false;
+  const bfDead = {};
+  // Without a list (it could not be loaded), a well-known stock still tries SYMBOL+USDT directly until that fails.
+  const bfPair = a => {
+    if (a.kind !== 'stock') return null;
+    if (bfList) return bfList[a.sym] || null;
+    return bfFailed && STOCK_NAMES[a.sym] && !bfDead[a.sym] ? a.sym + 'USDT' : null;
+  };
+  async function bfRefresh() { try { bfList = await bfStocks(); } catch (e) { /* keep what we have */ } return bfList; }
+
+  // Binance spot crypto list for the Add suggestions, looked up at most once a day.
+  let cryptoListP = null;
+  function cryptoList() {
+    const c = store.get('pm.bnlist', null);
+    if (c && Array.isArray(c.list) && Date.now() - c.at < DAY) return Promise.resolve(c.list);
+    if (!cryptoListP) cryptoListP = getJSON(BN + '/ticker/price', 20000).then(j => {
+      const list = (Array.isArray(j) ? j : []).map(x => x.symbol).filter(x => /^[A-Z0-9]{2,12}USDT$/.test(x)).map(x => x.slice(0, -4))
+        .filter(b => !/(UP|DOWN|BULL|BEAR)$/.test(b) || NAMES[b]);
+      store.set('pm.bnlist', { at: Date.now(), list });
+      return list;
+    }).catch(e => { if (c && Array.isArray(c.list)) return c.list; throw e; }).finally(() => { cryptoListP = null; });
+    return cryptoListP;
   }
 
   // gold-api.com spot gold (no key).
@@ -159,7 +270,7 @@
   function histFresh(asset, h) {
     if (!h || h.saved || !h.daily.length) return false;
     const age = Date.now() - h.at, last = h.daily[h.daily.length - 1].t;
-    if (asset.kind === 'stock') return new Date(last).toISOString().slice(0, 10) >= expectedStockDate() || age < 60 * 60e3;
+    if (asset.kind === 'stock' && !h.bf) return new Date(last).toISOString().slice(0, 10) >= expectedStockDate() || age < 60 * 60e3;
     return Date.now() < last + 2 * DAY && age < 6 * 3600e3;
   }
   // A month's bar counts once New York is in a later month.
@@ -235,6 +346,10 @@
         const kk = k || 1;
         const sc = b => ({ t: b.t, o: b.o * kk, h: b.h * kk, l: b.l * kk, c: b.c * kk, v: b.v });
         h = { daily: d.map(sc), weekly: w.map(sc), monthly: (m || monthsFromDaily(d)).map(sc), src: k ? 'PAXG gold token on Binance, shifted ' + ((k - 1) * 100).toFixed(2) + '% to match spot gold' : 'PAXG gold token on Binance (not shifted to spot)' };
+      } else if ((await bfRefresh(), bfPair(asset))) {
+        const pair = bfPair(asset);
+        const [d, w, m] = await Promise.all([bfKlines(pair, '1d', 1500), bfKlines(pair, '1w', 1000), bfKlines(pair, '1M', 1000).catch(() => null)]);
+        h = { daily: d, weekly: w, monthly: m || monthsFromDaily(d), src: 'Binance ' + pair + ' contract, the ' + asset.sym + ' token price', bf: true };
       } else {
         const ck = 'pm.hist.' + id, key = tdKey() === 'demo' ? 'demo' : 'own';
         const cached = store.get(ck, null);
@@ -281,7 +396,7 @@
     const m = String((e && e.message) || e);
     if (asset.kind === 'stock') {
       if (e.daily) return 'The free Twelve Data allowance for today is used up. Stock prices come back tomorrow.';
-      if (/demo/i.test(m) || e.status === 401) return tdKey() === 'demo' ? 'The built-in demo key only covers AAPL. Add your own free Twelve Data key under Settings to follow ' + asset.sym + '.' : 'Twelve Data did not accept the key saved under Settings.';
+      if (/demo/i.test(m) || e.status === 401) return tdKey() === 'demo' ? (bfList ? 'Binance has no stock contract for ' + asset.sym + '.' : 'Binance stock prices could not be reached from here.') + ' With your own free Twelve Data key under Settings, the app can follow ' + asset.sym + ' there instead.' : 'Twelve Data did not accept the key saved under Settings.';
       if (e.status === 429) return 'The free Twelve Data limit is used up for now. It resets every minute (8 requests) and every day (800).';
       if (e.status === 404 || e.status === 400) return 'Twelve Data does not know the ticker ' + asset.sym + '.';
     }
@@ -305,6 +420,17 @@
         if (gold && tk.PAXGUSDT) state.paxg = tk.PAXGUSDT;
         ok = true;
       } catch (e) { /* handled below */ }
+    }
+    if (!bfList && state.list.some(a => a.kind === 'stock') && Date.now() - bfTried > 60e3) { bfTried = Date.now(); await bfRefresh(); } // try again about once a minute
+    const bfs = state.list.filter(a => bfPair(a));
+    if (bfs.length) {
+      const got = await Promise.all(bfs.map(a => bfTicker(bfPair(a)).then(x => [a, x]).catch(e => {
+        bfDiag.ticker = bfPair(a) + ' failed at ' + hhmm(Date.now()) + ': ' + errText(e) + '.';
+        if (!bfList) bfDead[a.sym] = true; // the guessed contract does not answer: go back to Twelve Data
+        return null;
+      })));
+      got.forEach(g => { if (g && isFinite(g[1].price)) { setLive(g[0].id, { price: g[1].price, chg: g[1].chg, src: 'Binance ' + bfPair(g[0]) + ' contract', bf: true }); ok = true; bfDiag.ticker = bfPair(g[0]) + ' answered ' + g[1].price + ' at ' + hhmm(Date.now()) + '.'; } });
+      renderDiag();
     }
     if (gold && state.goldTokenOnly && state.paxg) {
       setLive(gold.id, { price: state.paxg.price, chg: state.paxg.chg, src: 'Binance PAXG token' });
@@ -333,7 +459,7 @@
   }
   let stockBusy = false;
   async function pollStocks() {
-    const stocks = state.list.filter(a => a.kind === 'stock');
+    const stocks = state.list.filter(a => a.kind === 'stock' && !bfPair(a));
     if (!stocks.length || stockBusy) return;
     const now = Date.now(), hours = inStockHours();
     const due = stocks.filter(a => {
@@ -387,7 +513,7 @@
   const pct = (x, dp) => (x == null || !isFinite(x) ? '–' : (x > 0 ? '+' : '') + (x * 100).toFixed(dp == null ? 1 : dp) + '%');
   const dateStr = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const cur = a => (a.kind === 'crypto' ? 'USDT' : 'USD');
-  const unit = a => (a.kind === 'gold' ? 'USD per troy ounce' : a.kind === 'crypto' ? 'USDT' : 'USD');
+  const unit = a => (a.kind === 'gold' ? 'USD per troy ounce' : a.kind === 'crypto' || bfPair(a) ? 'USDT' : 'USD');
 
   // ---------- render: banner + strip ----------
   function renderBanner() {
@@ -412,12 +538,17 @@
         '<span class="chip-px num">' + (lv ? fmt(lv.price) : '…') + '</span>' +
         '<span class="chip-chg num ' + (chg == null ? '' : chg >= 0 ? 'up' : 'dn') + '">' + (chg == null ? '&nbsp;' : pct(chg, 2)) + '</span></button>';
     }).join('') + '<button type="button" class="chip add" id="openAdd"><span class="chip-sym">Add</span><span class="chip-px">+</span><span class="chip-chg">&nbsp;</span></button>';
+    if (state.scrollTo) {
+      const c = el.querySelector('[data-id="' + state.scrollTo + '"]');
+      state.scrollTo = null;
+      if (c) el.scrollLeft = Math.max(0, c.offsetLeft - el.offsetLeft - 8);
+    }
   }
 
   // ---------- render: head ----------
   function selAsset() { return state.list.find(a => a.id === state.sel) || null; }
   const ago = ms => { const sec = Math.max(0, Math.round(ms / 1000)); return sec < 2 ? 'just now' : sec < 120 ? sec + ' s ago' : sec < 7200 ? Math.round(sec / 60) + ' min ago' : Math.round(sec / 3600) + ' h ago'; };
-  function staleLimit(a, lv) { return a.kind === 'crypto' ? 20e3 : a.kind === 'gold' ? 45e3 : inStockHours() && lv.open !== false ? 200e3 : 40 * 60e3; }
+  function staleLimit(a, lv) { return a.kind === 'crypto' || lv.bf ? 20e3 : a.kind === 'gold' ? 45e3 : inStockHours() && lv.open !== false ? 200e3 : 40 * 60e3; }
   function isStale(a) { const lv = state.live[a.id]; return !!lv && !lv.saved && Date.now() - lv.got > staleLimit(a, lv); }
   function statusHTML(a) {
     const lv = state.live[a.id];
@@ -439,7 +570,7 @@
     if (!a) { el.innerHTML = '<p class="muted">Add something to watch under Settings and sources.</p>'; return; }
     const lv = state.live[a.id];
     const chg = lv && lv.chg != null ? lv.chg / 100 : null;
-    const chgLabel = lv && lv.saved ? 'vs prior close' : a.kind === 'stock' ? 'today' : a.kind === 'gold' ? '24 h, PAXG token' : '24 h';
+    const chgLabel = lv && lv.saved ? 'vs prior close' : a.kind === 'stock' && !(lv && lv.bf) ? 'today' : a.kind === 'gold' ? '24 h, PAXG token' : '24 h';
     const flash = lv && lv.dir ? (lv.dir > 0 ? ' flash-up' : ' flash-dn') : '';
     if (lv) lv.dir = 0;
     el.innerHTML =
@@ -448,7 +579,8 @@
       '<div class="px-row"><span class="px num' + flash + '">' + (lv ? fmt(lv.price) : '…') + '</span>' +
       (chg != null ? '<span class="pill num ' + (chg >= 0 ? 'up' : 'dn') + '">' + pct(chg, 2) + ' <small>' + chgLabel + '</small></span>' : '') + '</div>' +
       '<p class="status small" id="statusLine">' + statusHTML(a) + '</p>' +
-      (a.kind === 'stock' && state.tdNote ? '<p class="small muted">' + esc(state.tdNote) + '</p>' : '');
+      (bfPair(a) ? '<p class="small muted">Binance ' + esc(a.sym) + ' token price: the ' + esc(bfPair(a)) + ' contract, in USDT. It trades around the clock and can differ from the US market price, most of all while that market is closed.</p>' : '') +
+      (a.kind === 'stock' && !bfPair(a) && state.tdNote ? '<p class="small muted">' + esc(state.tdNote) + '</p>' : '');
     renderLiveNote();
   }
 
@@ -747,7 +879,7 @@
     const asset = { id, kind: r.kind, sym, name: r.name || sym };
     const cut = () => !state.lastOk && anySaved();
     const cutMsg = () => 'This page cannot reach the price sources, and it has no saved prices for ' + label + '. Saved here: ' + savedNames() + '.' +
-      (r.kind === 'stock' && sym !== 'AAPL' && tdKey() === 'demo' ? ' With live prices, stocks other than AAPL also need your own free Twelve Data key.' : '');
+      (r.kind === 'stock' && sym !== 'AAPL' && !(bfList && bfList[sym]) && tdKey() === 'demo' ? ' Binance has no stock contract for it, so with live prices it also needs your own free Twelve Data key.' : '');
     adding = true;
     let h = null;
     try {
@@ -760,8 +892,56 @@
     state.list.push(asset); store.set('pm.list', state.list);
     msg.textContent = label + (h.saved ? ' added with saved prices, not live.' : ' added.');
     $('#addSym').value = '';
+    renderSuggestions();
     pollFast();
     select(id);
+  }
+  // Suggestions while typing: Binance crypto (spot USDT markets) and Binance stock contracts.
+  async function suggestLists() {
+    const [c, st] = await Promise.all([cryptoList().catch(() => Object.keys(NAMES)), bfRefresh()]);
+    return { crypto: c, stock: Object.keys(st || {}) };
+  }
+  function suggest(q, lists) {
+    const Q = String(q || '').trim().toUpperCase().replace(/[^A-Z0-9 .\-]/g, '');
+    if (!Q) return [];
+    const out = [], seen = {};
+    const add = (kind, sym, name, score) => { const id = kind + ':' + sym; if (seen[id] == null || seen[id].score > score) seen[id] = { id, kind, sym, name, score }; };
+    const consider = (kind, sym, name) => {
+      const N = String(name || '').toUpperCase();
+      if (sym === Q) add(kind, sym, name, 0);
+      else if (sym.startsWith(Q)) add(kind, sym, name, 1 + sym.length / 100);
+      else if (Q.length >= 2 && N.startsWith(Q)) add(kind, sym, name, 2);
+      else if (Q.length >= 3 && N.includes(Q)) add(kind, sym, name, 3);
+    };
+    if ('GOLD'.startsWith(Q) || Q === 'XAU') add('gold', 'XAU', 'Gold', Q === 'XAU' || Q === 'GOLD' ? 0 : 2);
+    lists.crypto.forEach(b => consider('crypto', b, NAMES[b] || ''));
+    lists.stock.forEach(b => consider('stock', b, STOCK_NAMES[b] || ''));
+    Object.keys(CRYPTO_ALIAS).forEach(k => { if (Q.length >= 2 && k.startsWith(Q) && lists.crypto.includes(CRYPTO_ALIAS[k])) add('crypto', CRYPTO_ALIAS[k], NAMES[CRYPTO_ALIAS[k]], 2); });
+    Object.keys(STOCK_ALIAS).forEach(k => { if (Q.length >= 2 && k.startsWith(Q) && lists.stock.includes(STOCK_ALIAS[k])) add('stock', STOCK_ALIAS[k], STOCK_NAMES[STOCK_ALIAS[k]], 2); });
+    Object.keys(seen).forEach(k => out.push(seen[k]));
+    return out.sort((a, b) => a.score - b.score || a.sym.localeCompare(b.sym)).slice(0, 8);
+  }
+  let sugLists = null, sugSeq = 0;
+  async function renderSuggestions() {
+    const el = $('#addSug'), q = $('#addSym').value, seq = ++sugSeq;
+    if (!q.trim()) { el.innerHTML = ''; el.hidden = true; return; }
+    if (!sugLists) sugLists = await suggestLists();
+    if (seq !== sugSeq) return;
+    const list = suggest(q, sugLists);
+    el.hidden = false;
+    el.innerHTML = list.length ? list.map(x => {
+      const on = state.list.some(a => a.id === x.id);
+      const what = x.kind === 'stock' ? 'stock, Binance token' : x.kind === 'gold' ? 'gold' : 'crypto';
+      return '<li><button type="button" class="sug" data-kind="' + esc(x.kind) + '" data-sym="' + esc(x.sym) + '"' + (on ? ' disabled' : '') + '>' +
+        '<b>' + esc(x.sym) + '</b> <span>' + esc(x.name && x.name !== x.sym ? x.name : '') + '</span><i>' + (on ? 'on your list' : what) + '</i></button></li>';
+    }).join('') : '<li class="small muted">No Binance market matches ' + esc(q.trim()) + '.' + (tdKey() !== 'demo' ? ' Press Add to try it as a US stock on Twelve Data.' : '') + '</li>';
+  }
+  function submitAdd() {
+    const q = $('#addSym').value;
+    const top = sugLists ? suggest(q, sugLists) : [];
+    const Q = q.trim().toUpperCase();
+    const pick = top.find(x => x.sym === Q) || (top.length === 1 ? top[0] : null) || (top[0] && top[0].score <= 2 ? top[0] : null);
+    if (pick) addAsset(pick.kind, pick.sym); else addAsset('crypto', q);
   }
   function removeSel() {
     const a = selAsset();
@@ -789,18 +969,20 @@
       state.horizon = b.dataset.hz; state.tf = state.horizon === 'short' ? 'daily' : state.tf === 'monthly' ? 'monthly' : 'weekly';
       segSync(); renderPlan(); renderIndicators(); drawChart();
     });
-    $('#addForm').addEventListener('submit', e => { e.preventDefault(); addAsset($('#addKind').value, $('#addSym').value); });
+    $('#addForm').addEventListener('submit', e => { e.preventDefault(); submitAdd(); });
+    $('#addSym').addEventListener('input', () => { renderSuggestions().catch(() => {}); });
+    $('#addSym').addEventListener('focus', () => { if (!sugLists) suggestLists().then(l => { sugLists = l; renderSuggestions(); }).catch(() => {}); });
+    $('#addSug').addEventListener('click', e => { const b = e.target.closest('button.sug'); if (b && !b.disabled) addAsset(b.dataset.kind, b.dataset.sym); });
     $('#keyForm').addEventListener('submit', e => {
       e.preventDefault();
       const v = $('#tdKey').value.trim();
-      if (v) store.set('pm.tdkey', v); else store.del('pm.tdkey');
-      $('#keyMsg').textContent = v ? 'Key saved on this phone only.' : 'Key removed. The demo key covers AAPL only.';
-      stockAt = {};
-      state.tdNote = null;
-      state.list.filter(a => a.kind === 'stock').forEach(a => { delete state.hist[a.id]; delete state.an[a.id]; state.histErr[a.id] = null; if (state.live[a.id] && state.live[a.id].saved) delete state.live[a.id]; });
-      pollFast(); const a = selAsset(); if (a && a.kind === 'stock') select(a.id);
+      if (!v) { if (store.get('pm.tdkey', '')) keyUI(); return; } // Replace with nothing typed keeps the saved key
+      setKey(v, 'Key saved on this phone only.');
     });
-    $('#tdKey').value = store.get('pm.tdkey', '');
+    $('#keyReplace').addEventListener('click', () => { $('#keySaved').hidden = true; $('#keyForm').hidden = false; $('#keyCancel').hidden = false; $('#tdKey').focus(); });
+    $('#keyCancel').addEventListener('click', keyUI);
+    $('#keyRemove').addEventListener('click', () => setKey('', 'Key removed.'));
+    keyUI();
     window.addEventListener('resize', drawChart);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) pollFast(); });
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -809,6 +991,22 @@
     setInterval(() => { if (!document.hidden) tickStatus(); }, 1000);
     // refresh levels when a new bar should have closed
     setInterval(() => { const a = selAsset(); if (a && !document.hidden && (state.lastOk || !anySaved())) loadHistory(a).then(() => { if (selAsset() === a) renderDetail(); }).catch(() => {}); }, 10 * 60e3);
+  }
+  // The saved key is never shown again: only its last 4 characters, with Replace and Remove.
+  function keyUI() {
+    const k = store.get('pm.tdkey', '');
+    $('#tdKey').value = '';
+    $('#keySaved').hidden = !k; $('#keyForm').hidden = !!k; $('#keyCancel').hidden = true;
+    $('#keyMask').textContent = k ? 'Saved key ending in ' + String(k).slice(-4) : '';
+  }
+  function setKey(v, note) {
+    if (v) store.set('pm.tdkey', v); else store.del('pm.tdkey');
+    keyUI();
+    $('#keyMsg').textContent = note;
+    stockAt = {};
+    state.tdNote = null;
+    state.list.filter(a => a.kind === 'stock' && !bfPair(a)).forEach(a => { delete state.hist[a.id]; delete state.an[a.id]; delete state.live[a.id]; state.histErr[a.id] = null; });
+    pollFast(); const a = selAsset(); if (a && a.kind === 'stock') select(a.id);
   }
   function segSync() {
     document.querySelectorAll('#tfSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tf === state.tf)));

@@ -39,7 +39,7 @@ p { margin: 0 0 10px; }
 .small { font-size: 12.5px; } .muted { color: var(--muted); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
 #banner { background: var(--warn-soft); color: var(--ink); border: 1px solid var(--warn); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; font-size: 13.5px; }
-#strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 10px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+#strip { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 2px 10px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 #strip::-webkit-scrollbar { display: none; }
 .chip { flex: 0 0 auto; min-width: 104px; text-align: left; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; display: grid; gap: 1px; scroll-snap-align: start; cursor: pointer; }
 .chip.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -94,8 +94,15 @@ details.card > summary { font-weight: 600; cursor: pointer; list-style-position:
 details.card { padding-top: 4px; padding-bottom: 4px; } details.card[open] { padding-bottom: 14px; }
 details.card[open] > summary { margin-bottom: 4px; }
 details ul { padding-left: 18px; margin: 0 0 10px; } details li { margin-bottom: 6px; }
-form.line { display: flex; gap: 8px; margin-bottom: 6px; }
-form.line > * { min-width: 0; }
+.line { display: flex; gap: 8px; margin-bottom: 6px; }
+.line > * { min-width: 0; }
+.line[hidden] { display: none; }
+.keymask { flex: 1 1 auto; align-self: center; overflow-wrap: anywhere; }
+.sugs { list-style: none; margin: 0 0 6px; padding: 0; border: 1px solid var(--field); border-radius: 8px; overflow: hidden; }
+.sugs li { border-top: 1px solid var(--field); } .sugs li:first-child { border-top: 0; } .sugs li.small { padding: 10px; }
+.sug { display: flex; gap: 8px; align-items: baseline; width: 100%; min-height: 44px; padding: 10px; background: var(--card); color: var(--ink); border: 0; font: inherit; text-align: left; cursor: pointer; }
+.sug span { flex: 1 1 auto; color: var(--muted); } .sug i { font-style: normal; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.sug:disabled { cursor: default; opacity: .6; }
 input, select, .btn { font: inherit; font-size: 16px; padding: 10px 10px; border-radius: 8px; border: 1px solid var(--field); background: var(--card); color: var(--ink); }
 input { flex: 1 1 auto; width: 100%; }
 .btn { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; font-size: 15px; min-height: 44px; cursor: pointer; flex: 0 0 auto; }
@@ -157,26 +164,34 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
     <summary>Settings and sources</summary>
     <label for="addSym">Add to the watchlist</label>
     <form class="line" id="addForm">
-      <select id="addKind" aria-label="Type"><option value="crypto">Crypto</option><option value="stock">Stock</option></select>
-      <input id="addSym" placeholder="ETH, chainlink, NVDA…" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="24">
+      <input id="addSym" placeholder="ETH, chainlink, NVDA…" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="24" aria-describedby="addMsg" aria-controls="addSug">
       <button class="btn" type="submit">Add</button>
     </form>
-    <p class="small muted" id="addMsg" role="status">Crypto uses the token's USDT market on Binance. Stocks use US tickers. Common names such as ethereum, chainlink or nvidia work too.</p>
+    <ul class="sugs" id="addSug" hidden></ul>
+    <p class="small muted" id="addMsg" role="status">Start typing a symbol or a name, such as ETH, chainlink or nvidia, and tap a match to add it.</p>
 
     <label for="tdKey">Twelve Data key for stocks</label>
+    <div class="line" id="keySaved" hidden>
+      <span class="keymask" id="keyMask"></span>
+      <button class="btn" type="button" id="keyReplace">Replace</button>
+      <button class="link" type="button" id="keyRemove">Remove</button>
+    </div>
     <form class="line" id="keyForm">
-      <input id="tdKey" placeholder="Paste your free key" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <input id="tdKey" type="password" placeholder="Paste your free key" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       <button class="btn" type="submit">Save</button>
+      <button class="btn" type="button" id="keyCancel" hidden>Cancel</button>
     </form>
-    <p class="small muted" id="keyMsg" role="status">Without a key, only AAPL works (public demo key). A free key from twelvedata.com covers US stocks and ETFs. It is stored on this phone only and sent only to Twelve Data.</p>
+    <p class="small muted" id="keyMsg" role="status">Optional. Stocks come from Binance without a key. A free key from twelvedata.com adds US stocks and ETFs that Binance does not list. It is stored on this phone only, sent only to Twelve Data, and not shown again after you save it.</p>
 
     <h3 style="margin-top:14px">Where prices come from</h3>
     <ul class="small">
-      <li><b>Crypto:</b> Binance public market data. Real time, no key. Refreshed every 5 seconds.</li>
+      <li><b>Crypto:</b> Binance spot market against USDT. Real time, no key. Refreshed every 5 seconds.</li>
       <li><b>Gold:</b> gold-api.com spot price in US dollars per troy ounce. No key. Refreshed every 10 seconds. Gold history comes from the PAXG gold token on Binance, shifted to match the spot price. Brief token spikes that reach far past a bar's open and close are trimmed.</li>
-      <li><b>Stocks:</b> Twelve Data free plan. Real-time US stocks and ETFs, 8 requests a minute and 800 a day, so the selected stock refreshes every 60 seconds while the market is open, and the others every 5 minutes.</li>
+      <li><b>Stocks:</b> Binance stock tokens: USDT perpetual contracts that follow a US stock, such as NVDAUSDT for Nvidia. Real time, no key, refreshed every 5 seconds. They trade around the clock, so the price and the daily bars can differ from the US market, most of all at night and at weekends. Their history starts when Binance listed the contract, so a recent listing may not have enough bars for the long-term plan.</li>
+      <li><b>Stocks Binance does not list:</b> Twelve Data, with your own free key under Settings. 8 requests a minute and 800 a day, so the selected stock refreshes every 60 seconds while the US market is open and the others every 5 minutes. Without a key, only AAPL works this way.</li>
     </ul>
     <p class="small muted">Free data can be delayed or contain errors. Check a price with your broker before acting on it.</p>
+    <p class="small muted" id="bfDiag" role="status">Binance stock list: Not tried yet.</p>
   </details>
 
   <footer>

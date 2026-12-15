@@ -13,9 +13,12 @@ For research only. This is not financial advice.
 
 ## Price sources (all free)
 
-- Crypto: Binance public market data, no key needed
+- Crypto: Binance spot market against USDT, no key needed
 - Gold: gold-api.com spot price, with history from the PAXG gold token on Binance
-- Stocks: Twelve Data. The demo key covers AAPL only. Other stocks need your own free key, entered in the app's settings and kept on your device
+- Stocks: Binance stock tokens, the USDT perpetual contracts that follow a US stock (for example NVDAUSDT), no key needed. They trade around the clock, so they can differ from the US market price, most of all while that market is closed. NVDA is on the default watchlist.
+- Stocks Binance does not list: Twelve Data, with your own free key entered in the app's settings and kept on your device (the saved key is shown only by its last 4 characters). Without a key, only AAPL works this way.
+
+The Add box suggests Binance crypto and stock markets as you type.
 
 ## Running it
 
