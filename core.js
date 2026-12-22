@@ -185,11 +185,11 @@
         if (b.h > hi.p) hi = { i, p: b.h };
         if (b.l < lo.p) lo = { i, p: b.l };
         if (hi.i < i && fellBy(hi.p)) {
-          if (lo.i < hi.i) piv.push({ i: lo.i, p: lo.p, type: 'L', at: hi.i, seed: true });
+          if (lo.i < hi.i) piv.push({ i: lo.i, p: lo.p, type: 'L', at: i, seed: true });
           piv.push({ i: hi.i, p: hi.p, type: 'H', at: i });
           dir = -1; lo = lowestFrom(hi.i + 1, i);
         } else if (lo.i < i && roseBy(lo.p)) {
-          if (hi.i < lo.i) piv.push({ i: hi.i, p: hi.p, type: 'H', at: lo.i, seed: true });
+          if (hi.i < lo.i) piv.push({ i: hi.i, p: hi.p, type: 'H', at: i, seed: true });
           piv.push({ i: lo.i, p: lo.p, type: 'L', at: i });
           dir = 1; hi = highestFrom(lo.i + 1, i);
         }
@@ -390,7 +390,7 @@
           cand.push({ p: L.up.lo + 1.272 * d, label: 'Fib ext 127.2%' }, { p: L.up.lo + 1.618 * d, label: 'Fib ext 161.8%' });
         }
         pivHighs.forEach(p => cand.push({ p: p.p, label: 'Swing high' }));
-        if (extra && extra.hi52) cand.push({ p: extra.hi52, label: '52-week high' });
+        if (extra && extra.hi52) cand.push({ p: extra.hi52, label: (extra.weeks || 52) + '-week high' });
       }
       cand = cand.filter(x => x.p >= Math.max(zone.hi, close) + 0.5 * a && x.p <= avg + cfg.cap * a).sort((x, y) => x.p - y.p);
       cand = mergeLevels(cand, 0.5 * a);
@@ -585,15 +585,15 @@
       ema20: last(dSeries.ema20), ema50: last(dSeries.ema50), ema200: last(dSeries.ema200), sma200: last(dSeries.sma200),
       rsiD: last(dSeries.rsi), rsiW: last(wSeries.rsi), rsiM: monthly.length ? last(mSeries.rsi) : null,
       sma10m: monthly.length ? last(mSeries.sma10) : null, sma20m: monthly.length ? last(mSeries.sma20) : null,
-      bbUp: last(dB.up), bbMid: last(dB.mid), bbLo: last(dB.lo), pctB: last(dB.pctB), squeeze,
+      weeks52: w52.length, bbUp: last(dB.up), bbMid: last(dB.mid), bbLo: last(dB.lo), pctB: last(dB.pctB), squeeze,
       macd: last(dM.line), macdSignal: last(dM.signal), macdHist: last(dM.hist),
       atrD: last(dA), atrPct: last(dA) != null ? last(dA) / dClose : null,
       ema10w: last(wSeries.ema10), sma40w: last(wSeries.sma40), sma100w: weekly.length >= 130 ? last(wSeries.sma100) : null, sma200w: weekly.length >= 260 ? last(wSeries.sma200) : null,
       hi52, lo52, pos52: hi52 != null && hi52 > lo52 ? (dClose - lo52) / (hi52 - lo52) : null,
       bigTrend: last(dSeries.sma200) != null ? (dClose > last(dSeries.sma200) ? 'above' : 'below') : null
     };
-    out.short = swingPlan(CFG.short, daily, kind, { hi52 });
-    out.medium = swingPlan(CFG.medium, weekly, kind, { hi52 });
+    out.short = swingPlan(CFG.short, daily, kind, { hi52, weeks: w52.length });
+    out.medium = swingPlan(CFG.medium, weekly, kind, { hi52, weeks: w52.length });
     out.long = longPlan(weekly, kind);
     return out;
   }
