@@ -911,6 +911,10 @@
   const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
   const plotW = () => Math.max(40, view.W - PAD_L - PAD_R);
   const slotW = () => plotW() / view.n;
+  // Zoomed out, neighbouring bars share one candle, so candles never get thinner than this many pixels.
+  const CANDLE_W = 3, MERGE = [1, 2, 3, 4, 5, 7, 10, 14, 20, 30, 40, 60, 90];
+  const merged = () => { const need = CANDLE_W / slotW(); return MERGE.find(k => k >= need) || Math.ceil(need); };
+  const unitName = k => k + ' ' + { daily: 'day', weekly: 'week', monthly: 'month' }[view.tf] + (k > 1 ? 's' : '');
   const homeRight = () => view.bars.length + view.ahead;
   function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
   function clampView() {
@@ -996,7 +1000,8 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, CHART_H);
     g.font = '11px "IBM Plex Mono", ui-monospace, monospace'; g.lineWidth = 1;
     const slot = slotW(), left = view.right - view.n, last = bars.length - 1;
-    const i0 = clamp(Math.floor(left + 0.001), 0, last), i1 = clamp(Math.ceil(view.right - 0.001) - 1, i0, last); // bars in view
+    const k = merged(), tail = i => last - Math.floor((last - i) / k) * k, first = i => Math.max(0, tail(i) - k + 1); // last and first bar of the candle that holds bar i, counted back from the newest
+    const i0 = first(clamp(Math.floor(left + 0.001), 0, last)), i1 = clamp(Math.ceil(view.right - 0.001) - 1, i0, last); // bars in view
     const j0 = Math.max(0, i0 - 1), j1 = Math.min(last, i1 + 1); // one more on each side, so lines run on to the edges
     const X = i => PAD_L + (i - left + 0.5) * slot;
     // price scale: fits what is in view
@@ -1080,22 +1085,18 @@
         if (end) view.hits.push({ z, off, x: x0, y1: y - h / 2, y2: y + h / 2 });
       });
     }
-    // candles, or a closing line over each bar's range when the bars are too many to tell apart
-    const dense = slot < 2.5, bw = Math.max(1, Math.min(14, slot * 0.62));
-    if (dense) {
-      g.strokeStyle = muted; g.globalAlpha = 0.4; g.lineWidth = Math.min(1, slot); g.beginPath();
-      for (let i = j0; i <= j1; i++) { const x = X(i); g.moveTo(x, Y(bars[i].h)); g.lineTo(x, Y(bars[i].l)); }
-      g.stroke(); g.globalAlpha = 1;
-      g.strokeStyle = ink; g.lineWidth = 1.4; g.beginPath();
-      for (let i = j0; i <= j1; i++) { if (i > j0) g.lineTo(X(i), Y(bars[i].c)); else g.moveTo(X(i), Y(bars[i].c)); }
-      g.stroke(); g.lineWidth = 1;
-    } else for (let i = j0; i <= j1; i++) {
-      const b = bars[i], rise = b.c >= b.o, x = X(i), y1 = Y(Math.max(b.o, b.c)), y2 = Y(Math.min(b.o, b.c)), bh = Math.max(1, y2 - y1);
+    // candles: the first open, the last close, the highest high and the lowest low of their bars
+    const mid = i => (X(first(i)) + X(tail(i))) / 2, bw = Math.max(1, Math.min(14, slot * k * 0.62));
+    for (let i = first(j0), e; i <= j1; i = e + 1) {
+      e = tail(i);
+      let h = bars[i].h, l = bars[i].l;
+      for (let q = i + 1; q <= e; q++) { if (bars[q].h > h) h = bars[q].h; if (bars[q].l < l) l = bars[q].l; }
+      const o = bars[i].o, c = bars[e].c, rise = c >= o, x = mid(i), y1 = Y(Math.max(o, c)), y2 = Y(Math.min(o, c)), bh = Math.max(1, y2 - y1);
       g.strokeStyle = g.fillStyle = rise ? up : dn;
-      if (rise && bw >= 3 && bh >= 3) { // rising bars are hollow
-        g.beginPath(); g.moveTo(x, Y(b.h)); g.lineTo(x, y1); g.moveTo(x, y2); g.lineTo(x, Y(b.l)); g.stroke();
+      if (rise && bw >= 3 && bh >= 3) { // rising candles are hollow
+        g.beginPath(); g.moveTo(x, Y(h)); g.lineTo(x, y1); g.moveTo(x, y2); g.lineTo(x, Y(l)); g.stroke();
         g.strokeRect(x - bw / 2 + 0.5, y1 + 0.5, bw - 1, bh - 1);
-      } else { g.beginPath(); g.moveTo(x, Y(b.h)); g.lineTo(x, Y(b.l)); g.stroke(); g.fillRect(x - bw / 2, y1, bw, bh); }
+      } else { g.beginPath(); g.moveTo(x, Y(h)); g.lineTo(x, Y(l)); g.stroke(); g.fillRect(x - bw / 2, y1, bw, bh); }
     }
     // overlays
     g.lineWidth = 1.5;
@@ -1107,13 +1108,13 @@
     // highest and lowest price in view
     g.fillStyle = ink; g.strokeStyle = ink; g.textBaseline = 'middle';
     [[hiI, barHi, -1], [loI, barLo, 1]].forEach(m => {
-      const x = clamp(X(m[0]), PAD_L, R), y = clamp(Y(m[1]) + m[2] * 5, PRICE_Y - 6, PRICE_Y + PRICE_H + 6), side = x > (PAD_L + R) / 2 ? -1 : 1, s = short(m[1]);
+      const x = clamp(mid(m[0]), PAD_L, R), y = clamp(Y(m[1]) + m[2] * 5, PRICE_Y - 6, PRICE_Y + PRICE_H + 6), side = x > (PAD_L + R) / 2 ? -1 : 1, s = short(m[1]);
       const w = g.measureText(s).width, tx = x + side * 14;
       g.globalAlpha = 0.8; g.fillStyle = cardBg; g.fillRect(side > 0 ? tx - 2 : tx - w - 2, y - 7, w + 4, 14); g.globalAlpha = 1;
       g.fillStyle = ink; g.beginPath(); g.moveTo(x + side * 2, y); g.lineTo(x + side * 11, y); g.stroke();
       g.textAlign = side > 0 ? 'left' : 'right'; g.fillText(s, tx, y);
     });
-    if (dense) { g.fillStyle = muted; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText('Line: close', PAD_L + 100, RSI_Y - 3); }
+    if (k > 1) { g.fillStyle = muted; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText('Candle: ' + unitName(k), PAD_L + 100, RSI_Y - 3); }
     // RSI panel
     g.strokeStyle = line; g.strokeRect(PAD_L + 0.5, RSI_Y + 0.5, R - PAD_L - 1, RSI_H);
     [30, 70].forEach(v => { const y = Math.round(RY(v)) + 0.5; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(PAD_L, y); g.lineTo(R, y); g.stroke(); g.setLineDash([]); g.fillStyle = muted; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(String(v), R + 5, y); });
@@ -1204,7 +1205,7 @@
     if (!view.bars) return;
     const a = view.asset, last = view.bars.length - 1, i0 = clamp(Math.floor(view.right - view.n + 0.001), 0, last), i1 = clamp(Math.ceil(view.right - 0.001) - 1, i0, last);
     const shown = view.overlays.map(o => o[2]).concat(view.S.bb.up.some(v => v != null) ? ['Bollinger Bands'] : [], view.S.rsi.some(v => v != null) ? ['RSI'] : []);
-    $('#chart').setAttribute('aria-label', (a.name || a.sym) + ' ' + view.tf + (slotW() < 2.5 ? ' closing prices from ' : ' candles from ') + barDate(view.bars[i0].t, view.tf) + ' to ' + barDate(view.bars[i1].t, view.tf) + (shown.length ? ' with ' + shown.join(', ') : '') + '. Arrow keys move from bar to bar.');
+    $('#chart').setAttribute('aria-label', (a.name || a.sym) + ' ' + view.tf + ' candles' + (merged() > 1 ? ', each covering ' + unitName(merged()) + ',' : '') + ' from ' + barDate(view.bars[i0].t, view.tf) + ' to ' + barDate(view.bars[i1].t, view.tf) + (shown.length ? ' with ' + shown.join(', ') : '') + '. Arrow keys move from bar to bar.');
   }
 
   // ---------- chart: drag, pinch, tap ----------
@@ -1443,11 +1444,11 @@
       if (state.removeArm && Date.now() - state.removeArm < 4000) { state.removeArm = 0; removeSel(); }
       else { state.removeArm = Date.now(); e.target.textContent = 'Tap again to remove'; }
     });
-    $('#tfSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; state.tf = TF[b.dataset.tf] ? b.dataset.tf : 'daily'; segSync(); drawChart(); });
+    $('#tfSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; state.tf = TF[b.dataset.tf] ? b.dataset.tf : 'daily'; view.zoom = {}; segSync(); drawChart(); }); // choosing a view opens it at its own width
     $('#hzSeg').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       state.horizon = b.dataset.hz; state.tf = state.horizon === 'short' || state.horizon === 'weeks' ? 'daily' : state.tf === 'monthly' ? 'monthly' : 'weekly';
-      segSync(); renderPlan(); renderIndicators(); drawChart();
+      view.zoom = {}; segSync(); renderPlan(); renderIndicators(); drawChart();
     });
     $('#addForm').addEventListener('submit', e => { e.preventDefault(); submitAdd(); });
     $('#addSym').addEventListener('input', () => { renderSuggestions().catch(() => {}); });
