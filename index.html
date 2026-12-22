@@ -8,7 +8,7 @@
 <link rel="icon" href="price-monitor-32.png?v=2" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="price-monitor-180.png?v=2">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="description" content="A phone-sized price monitor for stocks, crypto tokens and gold. Pick an asset from a strip of price chips to see its price, a daily, weekly or monthly candlestick chart covering up to 5 years with moving averages, Bollinger Bands and RSI, a 4-week prediction with its past test, and research levels for short, medium and long holding periods with DCA ladders. It is a technical analysis dashboard in a calm slate and cobalt style with light and dark themes. A research tool, not financial advice.">
+<meta name="description" content="A phone-sized price monitor for stocks, crypto tokens and gold. Pick an asset from a strip of price chips to see its price, a daily, weekly or monthly candlestick chart covering up to 10 years, to drag, pinch and tap, with moving averages, Bollinger Bands and RSI, a 4-week prediction with its past test, and research levels for short, medium and long holding periods with DCA ladders. It is a technical analysis dashboard in a calm slate and cobalt style with light and dark themes. A research tool, not financial advice.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
@@ -74,7 +74,23 @@ p { margin: 0 0 10px; }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
 .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
 .chart-head .seg { width: 234px; } .chart-head .seg button { padding: 11px 4px; font-size: 12.5px; }
-.chart-wrap { width: 100%; min-width: 0; } canvas { display: block; width: 100%; }
+.chart-wrap { position: relative; width: 100%; min-width: 0; }
+canvas { display: block; width: 100%; touch-action: pan-y; cursor: crosshair; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bar-head { display: flex; justify-content: space-between; align-items: center; min-height: 40px; }
+#barDate { margin: 0; line-height: 1.3; } #barDate b { font-weight: 600; } #barDate small { color: var(--muted); font-size: 12.5px; }
+#barBtns { display: flex; margin-right: -8px; } #barBtns[hidden] { display: none; }
+#barBtns button { width: 44px; height: 44px; margin: -2px 0; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 24px; line-height: 1; cursor: pointer; touch-action: manipulation; }
+#barBtns button:disabled { color: var(--muted); opacity: 0.4; cursor: default; }
+#bar { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 4px 8px; margin: 0 0 4px; }
+#bar dt { font-size: 12px; color: var(--muted); } #bar dd { margin: 0; font-size: 13px; font-weight: 500; }
+#barMore { display: flex; justify-content: space-between; gap: 0 12px; margin: 0 0 8px; min-height: 18px; } #barMore b { font-weight: 500; }
+#barMore b:not(.up):not(.dn) { color: var(--ink); }
+#legend { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin-bottom: 4px; font-size: 12px; } #legend b { font-weight: 500; color: var(--ink); }
+#legend i { display: inline-block; width: 10px; height: 4px; margin-right: 4px; vertical-align: middle; } #legend i.band { background: var(--accent); opacity: 0.35; }
+@media (max-width: 374px) { #bar { grid-template-columns: 1fr 1fr; } #barMore { flex-direction: column; } #legend span:last-child { grid-column: 1 / -1; } }
+#toNewest { position: absolute; right: 54px; top: 211px; height: 20px; padding: 0 9px; border: 0; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; line-height: 20px; cursor: pointer; touch-action: manipulation; }
+#toNewest::after { content: ""; position: absolute; inset: -12px; } #toNewest[hidden] { display: none; }
 #hzSeg { margin-bottom: 10px; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .tag { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--soft); color: var(--ink); }
@@ -139,7 +155,21 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
         <button type="button" data-tf="monthly">Monthly</button>
       </div>
     </div>
-    <div class="chart-wrap"><canvas id="chart" role="img" aria-label="Price chart"></canvas></div>
+    <div class="bar-head">
+      <p id="barDate" aria-live="polite"></p>
+      <div id="barBtns" hidden>
+        <button type="button" id="barPrev" aria-label="Bar before">‹</button>
+        <button type="button" id="barNext" aria-label="Next bar">›</button>
+        <button type="button" id="barClose" aria-label="Close these prices">×</button>
+      </div>
+    </div>
+    <dl id="bar"></dl>
+    <p id="barMore" class="small muted"></p>
+    <div id="legend" class="small muted"></div>
+    <div class="chart-wrap">
+      <canvas id="chart" role="img" tabindex="0" aria-label="Price chart"></canvas>
+      <button type="button" id="toNewest" hidden>Newest ›</button>
+    </div>
     <p class="small muted" id="chartNote" style="margin:6px 0 0"></p>
   </section>
 
@@ -157,7 +187,7 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
     <summary>How the levels are worked out</summary>
     <ul class="small">
       <li><b>Finished bars only.</b> Every level comes from completed daily or weekly bars, so levels do not jump around during the day. The live price is only compared against them.</li>
-      <li><b>History.</b> Levels use daily bars and up to 5 years or more of weekly bars, as far back as the source goes. The weekly and monthly charts show about 5 years. The monthly chart is for the big picture only, and no level is calculated from monthly bars. Long-term swings are measured as a share of price, so a move counts the same at 5 as at 50.</li>
+      <li><b>History.</b> The app loads up to 10 years of prices, or as far back as the source goes. Binance starts in August 2017, later for newer tokens and for stock contracts. Levels use daily and weekly bars. The chart opens on the newest bars, and you can drag it back or pinch out to see all of them. The monthly chart is for the big picture only, and no level is calculated from monthly bars. Long-term swings are measured as a share of price, so a move counts the same at 5 as at 50.</li>
       <li><b>Trend first.</b> Short term reads the 20-day EMA against the 50-day EMA on daily bars. Medium term reads the 10-week EMA against the 40-week average. Long term reads the price against the 40-week average and its slope. An uptrend needs two closes above the slow average, the fast average above the slow one, and a rising slope.</li>
       <li><b>Where price sits.</b> RSI 14 and Bollinger Bands (20, 2) say whether price is stretched, pulling back or neutral inside that trend.</li>
       <li><b>Entry zone.</b> When the trend is not down, the zone is the nearest cluster of supports at or under the price: the moving averages, the 38.2%, 50% and 61.8% Fibonacci pullback levels of the latest swing, and earlier swing lows. Supports that sit close together count for more, but they all come from the same price history, so they are not independent confirmations. A mixed trend is marked watch only.</li>

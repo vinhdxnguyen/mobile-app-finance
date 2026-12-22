@@ -2,6 +2,8 @@
 
 A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods. A 4-week view combines five indicators into a week-by-week prediction with a range, and shows how that prediction did on past prices.
 
+Drag the chart to see past prices and tap a bar for its open, high, low, close, change and indicator values. Pinch to zoom, or hold and slide to move across the bars.
+
 For research only. This is not financial advice.
 
 ## Files
@@ -19,6 +21,8 @@ For research only. This is not financial advice.
 - Gold: gold-api.com spot price, with history from the PAXG gold token on Binance
 - Stocks: Binance stock tokens, the USDT perpetual contracts that follow a US stock (for example NVDAUSDT), no key needed. They trade around the clock, so they can differ from the US market price, most of all while that market is closed. NVDA is on the default watchlist.
 - Stocks Binance does not list: Twelve Data, with your own free key entered in the app's settings and kept on your device (the saved key is shown only by its last 4 characters). Without a key, only AAPL works this way.
+
+History goes back up to 10 years, or as far as the source has it: Binance spot starts in August 2017, the PAXG gold token in August 2020, and newer tokens and stock contracts later. The newest bars load first and older ones follow.
 
 The Add box suggests Binance crypto and stock markets as you type.
 

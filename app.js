@@ -93,8 +93,8 @@
 
   // Binance public market data (no key).
   const BN = 'https://data-api.binance.vision/api/v3';
-  async function bnKlines(pair, interval, limit) {
-    const j = await getJSON(BN + '/klines?symbol=' + encodeURIComponent(pair) + '&interval=' + interval + '&limit=' + limit);
+  async function bnKlines(pair, interval, limit, from, to) {
+    const j = await getJSON(BN + '/klines?symbol=' + encodeURIComponent(pair) + '&interval=' + interval + '&limit=' + limit + (to ? '&startTime=' + from + '&endTime=' + to : ''));
     const now = Date.now();
     return j.filter(k => k[6] < now).map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
   }
@@ -227,10 +227,14 @@
     for (let i = 0; i < n; i++) tdSpent.push(Date.now());
   }
   async function tdHistory(sym) {
-    if (tdKey() === 'demo' && sym !== 'AAPL') { const e = new Error('demo key'); e.status = 401; throw e; } // do not spend a request that cannot work
-    await tdWait(1);
-    const j = await getJSON(TD + '/time_series?symbol=' + encodeURIComponent(sym) + '&interval=1day&outputsize=2000&order=asc&apikey=' + encodeURIComponent(tdKey()), 20000);
-    return (j.values || []).map(v => ({ t: Date.parse(v.datetime.slice(0, 10) + 'T00:00:00Z'), o: +v.open, h: +v.high, l: +v.low, c: +v.close, v: +v.volume || 0 }));
+    const demo = tdKey() === 'demo';
+    if (demo && sym !== 'AAPL') { const e = new Error('demo key'); e.status = 401; throw e; } // do not spend a request that cannot work
+    const ask = async n => { await tdWait(1); return getJSON(TD + '/time_series?symbol=' + encodeURIComponent(sym) + '&interval=1day&outputsize=' + n + '&order=asc&apikey=' + encodeURIComponent(tdKey()), 20000); };
+    let j;
+    try { j = await ask(2600); } // a little over 10 years of trading days, for one request
+    catch (e) { if (!demo || !e.status || e.status === 429) throw e; j = await ask(2000); } // in case the shared key allows less
+    const from = backTo();
+    return (j.values || []).map(v => ({ t: Date.parse(v.datetime.slice(0, 10) + 'T00:00:00Z'), o: +v.open, h: +v.high, l: +v.low, c: +v.close, v: +v.volume || 0 })).filter(b => b.t >= from);
   }
   async function tdQuotes(syms) {
     await tdWait(syms.length);
@@ -311,9 +315,59 @@
     })();
     return snapP;
   }
-  const unpack = rows => rows.map(r => ({ t: r[0], o: r[1], h: r[2], l: r[3], c: r[4] }));
+  const unpack = rows => rows.map(r => ({ t: r[0], o: r[1], h: r[2], l: r[3], c: r[4], v: r[5] }));
 
   // ---------- history + analysis ----------
+  // The app asks for this many years, counted from the first of the month. A source that starts later gives what it has.
+  const YEARS = 10;
+  function backTo() { const d = new Date(); return Date.UTC(d.getUTCFullYear() - YEARS, d.getUTCMonth(), 1); }
+  // Stock bars kept on this phone, packed small: day number, then prices to 7 figures.
+  const packBars = d => d.map(b => [Math.round(b.t / DAY), +b.o.toPrecision(7), +b.h.toPrecision(7), +b.l.toPrecision(7), +b.c.toPrecision(7), b.v]);
+  const unpackBars = rows => unpack(rows).map(b => Object.assign(b, { t: b.t * DAY }));
+  // Levels, indicators and the 4-week prediction from one asset's bars.
+  function analyse(h, kind) {
+    const an = Core.analyze(h.daily, h.weekly, kind, h.monthly || []);
+    try { an.weeks = Forecast.outlook(h.weekly, h.daily); } catch (e) { an.weeks = { ok: false, have: h.weekly.length, need: 156, tf: 'weekly' }; }
+    return an;
+  }
+  // Binance sends at most 1000 bars at a time. The newest ones go on screen first; this then fetches the older daily bars,
+  // back to 10 years ago or to the week the market was listed, and draws again.
+  function loadOlder(asset, h) {
+    if (h.whole || h.older || !h.pair) return;
+    const from = Math.max(backTo(), h.weekly.length ? h.weekly[0].t : 0);
+    h.older = (async () => {
+      let old = [], first = h.daily[0].t;
+      try {
+        while (first - from >= 7 * DAY) {
+          const start = Math.max(from, first - 1000 * DAY), page = await bnKlines(h.pair, '1d', 1000, start, first - 1);
+          old = page.filter(b => b.t < first).concat(old);
+          if (!page.length || start === from) break;
+          first = old[0].t;
+        }
+        h.whole = true;
+      } catch (e) { /* keep what came in; the next look at this asset tries again */ }
+      h.older = null;
+      if (state.hist[asset.id] !== h) return;
+      if (old.length) {
+        if (h.k !== 1) old = old.map(b => scaleBar(b, h.k));
+        if (asset.kind === 'gold') old = trimWicks(old, TRIM.daily);
+        h.daily = old.concat(h.daily);
+        if (h.madeMonths) h.monthly = monthsFromDaily(h.daily);
+        try { state.an[asset.id] = analyse(h, asset.kind); } catch (e) { /* keep the last one */ }
+      }
+      if (state.sel === asset.id) renderDetail();
+    })();
+  }
+  const scaleBar = (b, k) => ({ t: b.t, o: b.o * k, h: b.h * k, l: b.l * k, c: b.c * k, v: b.v });
+  // After a refresh of the newest bars, put back the older ones that are already here.
+  function keepOlder(h, have) {
+    if (!have || have.pair !== h.pair || !h.pair || !h.daily.length) return;
+    const old = have.daily.filter(b => b.t < h.daily[0].t);
+    if (!old.length || h.daily[0].t - old[old.length - 1].t > 7 * DAY) return;
+    h.daily = old.map(b => scaleBar(b, h.k / have.k)).concat(h.daily);
+    h.whole = have.whole;
+    if (h.madeMonths) h.monthly = monthsFromDaily(h.daily);
+  }
   function goldScale(daily, spot, px) {
     // one shift factor per finished daily bar, so levels do not move with every live quote
     const barT = daily.length ? daily[daily.length - 1].t : 0;
@@ -327,13 +381,14 @@
   }
   async function loadHistory(asset, force) {
     const id = asset.id, have = state.hist[id];
-    if (have && !force && histFresh(asset, have)) return have;
+    if (have && !force && histFresh(asset, have)) { loadOlder(asset, have); return have; }
     let h = null;
     try {
       if (asset.kind === 'crypto') {
         const pair = asset.sym + 'USDT';
         const [d, w, m] = await Promise.all([bnKlines(pair, '1d', 1000), bnKlines(pair, '1w', 1000), bnKlines(pair, '1M', 1000).catch(() => null)]);
-        h = { daily: d, weekly: w, monthly: m || monthsFromDaily(d), src: 'Binance ' + pair };
+        h = { daily: d, weekly: w, monthly: m || monthsFromDaily(d), madeMonths: !m, src: 'Binance ' + pair, pair, k: 1 };
+        keepOlder(h, have);
       } else if (asset.kind === 'gold') {
         const [d, w, m] = await Promise.all([bnKlines('PAXGUSDT', '1d', 1000), bnKlines('PAXGUSDT', '1w', 1000), bnKlines('PAXGUSDT', '1M', 1000).catch(() => null)]);
         let spot = null, px = null;
@@ -344,8 +399,9 @@
         const k = goldScale(d, spot, px);
         state.goldTokenOnly = k == null;
         const kk = k || 1;
-        const sc = b => ({ t: b.t, o: b.o * kk, h: b.h * kk, l: b.l * kk, c: b.c * kk, v: b.v });
-        h = { daily: d.map(sc), weekly: w.map(sc), monthly: (m || monthsFromDaily(d)).map(sc), src: k ? 'PAXG gold token on Binance, shifted ' + ((k - 1) * 100).toFixed(2) + '% to match spot gold' : 'PAXG gold token on Binance (not shifted to spot)' };
+        const sc = b => scaleBar(b, kk);
+        h = { daily: d.map(sc), weekly: w.map(sc), monthly: (m || monthsFromDaily(d)).map(sc), madeMonths: !m, pair: 'PAXGUSDT', k: kk, src: k ? 'PAXG gold token on Binance, shifted ' + ((k - 1) * 100).toFixed(2) + '% to match spot gold' : 'PAXG gold token on Binance (not shifted to spot)' };
+        keepOlder(h, have);
       } else if ((await bfRefresh(), bfPair(asset))) {
         const pair = bfPair(asset);
         const [d, w, m] = await Promise.all([bfKlines(pair, '1d', 1500), bfKlines(pair, '1w', 1000), bfKlines(pair, '1M', 1000).catch(() => null)]);
@@ -354,17 +410,19 @@
         const ck = 'pm.hist.' + id, key = tdKey() === 'demo' ? 'demo' : 'own';
         const cached = store.get(ck, null);
         let d = null;
-        if (cached && !force && cached.key === key && Array.isArray(cached.bars) && cached.bars.length) {
-          const c = { daily: unpack(cached.bars), at: cached.at };
+        if (cached && !force && cached.key === key && cached.years === YEARS && Array.isArray(cached.bars) && cached.bars.length) {
+          const c = { daily: unpackBars(cached.bars), at: cached.at };
           if (histFresh(asset, c)) d = c.daily;
         }
         let at = Date.now();
         if (d) at = cached.at;
         else {
           d = completedStockDaily(await tdHistory(asset.sym));
-          store.set(ck, { at, key, bars: d.map(b => [b.t, b.o, b.h, b.l, b.c]) }); // finished bars only
+          store.set(ck, { at, key, years: YEARS, bars: packBars(d) }); // finished bars only
         }
-        h = { daily: d, weekly: completedWeekly(Core.weeklyFromDaily(d)), monthly: completedMonthly(Core.monthlyFromDaily(d)), src: 'Twelve Data ' + asset.sym, at };
+        const wk = completedWeekly(Core.weeklyFromDaily(d));
+        if (d.length && new Date(d[0].t).getUTCDay() !== 1) wk.shift(); // the first week may be cut short
+        h = { daily: d, weekly: wk, monthly: completedMonthly(Core.monthlyFromDaily(d)), src: 'Twelve Data ' + asset.sym, at };
       }
       state.histErr[id] = null;
     } catch (e) {
@@ -383,13 +441,13 @@
     if (!h.monthly) h.monthly = [];
     if (asset.kind === 'gold') { h.daily = trimWicks(h.daily, TRIM.daily); h.weekly = trimWicks(h.weekly, TRIM.weekly); h.monthly = trimWicks(h.monthly, TRIM.monthly); }
     let an = null;
-    try { an = h.daily.length >= 30 ? Core.analyze(h.daily, h.weekly, asset.kind, h.monthly || []) : null; } catch (e) { an = null; }
+    try { an = h.daily.length >= 30 ? analyse(h, asset.kind) : null; } catch (e) { an = null; }
     if (!an) {
       state.histErr[id] = h.daily.length < 30 ? 'Not enough price history for ' + asset.sym + ' yet: ' + h.daily.length + ' finished daily bars.' : 'The price history for ' + asset.sym + ' could not be analysed.';
       return null;
     }
-    try { an.weeks = Forecast.outlook(h.weekly, h.daily); } catch (e) { an.weeks = { ok: false, have: h.weekly.length, need: 156, tf: 'weekly' }; }
     state.hist[id] = h; state.an[id] = an;
+    loadOlder(asset, h);
     return h;
   }
 
@@ -788,133 +846,389 @@
   }
 
   // ---------- chart ----------
-  const TF = { daily: { max: 120 }, weekly: { max: 261 }, monthly: { max: 60 } }; // bars shown: about 6 months, 5 years, 5 years
+  // max: the most bars the chart opens with. A phone opens with fewer, so that every bar is a candle wide enough to tap.
+  const TF = { daily: { max: 120 }, weekly: { max: 120 }, monthly: { max: 60 } };
+  // Empty places kept to the right of the newest bar. X(i) in paint() already works for them (the first is i = bars.length),
+  // so anything dated after the newest bar can be drawn there once these are above 0.
+  const AHEAD = { daily: 0, weekly: 0, monthly: 0 };
+  const CHART_H = 300, PAD_L = 6, PAD_R = 54, PRICE_Y = 14, PRICE_H = 196, RSI_Y = 232, RSI_H = 46, MIN_BARS = 20;
+  // What the chart is showing. right: the place just after the last visible bar, counted in bars from the oldest one, so
+  // right = bars.length is the newest bar at the edge. pick: the time of the tapped bar. zoom: bars across, once pinched.
+  const view = { id: null, tf: null, bars: null, S: null, W: 0, n: 0, right: 0, pick: null, zoom: {}, skin: null };
+  const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+  const plotW = () => Math.max(40, view.W - PAD_L - PAD_R);
+  const slotW = () => plotW() / view.n;
+  const homeRight = () => view.bars.length + AHEAD[view.tf];
   function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function clampView() {
+    const most = homeRight();
+    view.n = clamp(view.zoom[view.tf] || Math.min(TF[view.tf].max + AHEAD[view.tf], Math.round(plotW() / 4)), Math.min(MIN_BARS, most), most);
+    view.right = clamp(view.right, view.n, most);
+  }
+  // Index of the last bar at or before a time, or -1.
+  function barAt(bars, t) {
+    let a = 0, b = bars.length;
+    while (a < b) { const m = (a + b) >> 1; if (bars[m].t <= t) a = m + 1; else b = m; }
+    return a - 1;
+  }
+  const pickIndex = () => { const i = view.pick == null || !view.bars ? -1 : barAt(view.bars, view.pick); return i >= 0 && view.bars[i].t === view.pick ? i : -1; };
+  // A new asset or bar length starts at the newest bar. A price refresh can add a bar and drop the oldest one, so it holds
+  // on to the dates in view instead of the bar numbers.
+  function syncView(id, tf, bars) {
+    if (view.id !== id || view.tf !== tf || !view.bars) { stopGlide(); view.pick = null; view.right = Infinity; }
+    else if (view.bars !== bars) {
+      if (view.right >= homeRight() - 0.01) view.right = Infinity;
+      else { const k = clamp(Math.floor(view.right) - 1, 0, view.bars.length - 1); view.right += barAt(bars, view.bars[k].t) - k; }
+    }
+    view.id = id; view.tf = tf; view.bars = bars;
+    if (pickIndex() < 0) view.pick = null;
+    clampView();
+  }
+  const barDate = (t, tf) => new Date(t).toLocaleDateString('en-GB', tf === 'monthly' ? { month: 'short', year: '2-digit', timeZone: 'UTC' } : { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'UTC' });
+
+  // Full draw: new prices, another asset, bar length, holding period, screen width or theme.
   function drawChart() {
-    const cv = $('#chart'), a = selAsset();
-    const wrap = cv.parentElement;
-    const W = wrap.clientWidth, H = 300, dpr = window.devicePixelRatio || 1;
-    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px';
-    const g = cv.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, W, H);
+    const cv = $('#chart'), a = selAsset(), note = $('#chartNote');
+    view.W = cv.parentElement.clientWidth;
+    const dpr = window.devicePixelRatio || 1, w = Math.round(view.W * dpr), h = Math.round(CHART_H * dpr);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; cv.style.height = CHART_H + 'px'; }
+    view.skin = { cardBg: cssVar('--card'), ink: cssVar('--ink'), muted: cssVar('--muted'), line: cssVar('--line'), up: cssVar('--up'), dn: cssVar('--down'), accent: cssVar('--accent'), warn: cssVar('--warn') };
     const hist = a && state.hist[a.id], an = a && state.an[a.id];
-    const cardBg = cssVar('--card'), ink = cssVar('--ink'), muted = cssVar('--muted'), line = cssVar('--line'), up = cssVar('--up'), dn = cssVar('--down'), accent = cssVar('--accent'), warn = cssVar('--warn');
-    g.font = '11px "IBM Plex Mono", ui-monospace, monospace';
-    const note = $('#chartNote');
-    if (note) note.textContent = '';
-    if (!hist || !an) { g.fillStyle = muted; g.fillText(a && state.histErr[a.id] ? 'No chart: price history is unavailable.' : 'Loading chart…', 12, 24); return; }
-    const tf = TF[state.tf] ? state.tf : 'daily', daily = tf === 'daily';
-    const all = hist[tf] || [];
-    const N = Math.min(all.length, TF[tf].max), off = all.length - N;
-    if (N < 2) { g.fillStyle = muted; g.fillText('No ' + tf + ' bars for this one yet.', 12, 24); cv.setAttribute('aria-label', 'No ' + tf + ' chart yet.'); return; }
-    const bars = all.slice(off);
-    const S = an.series[tf];
-    if (!S) { g.fillStyle = muted; g.fillText('Reload the page to see the ' + tf + ' chart.', 12, 24); return; }
-    let overlays = daily ? [['ema20', accent, 'EMA 20'], ['ema50', warn, 'EMA 50'], ['sma200', muted, 'SMA 200']]
-      : tf === 'weekly' ? [['ema10', accent, 'EMA 10'], ['sma40', warn, 'SMA 40'], ['sma200', muted, 'SMA 200']]
-      : [['sma10', accent, 'SMA 10'], ['sma20', warn, 'SMA 20']];
-    overlays = overlays.filter(o => S[o[0]] && S[o[0]].slice(off).some(v => v != null));
-    const padR = 54, padL = 6, top = 20, priceH = 190, rsiTop = 232, rsiH = 46;
+    const tf = TF[state.tf] ? state.tf : 'daily', bars = (hist && hist[tf]) || [];
+    const say = !hist || !an ? (a && state.histErr[a.id] ? 'No chart: price history is unavailable.' : 'Loading chart…')
+      : bars.length < 2 ? 'No ' + tf + ' bars for this one yet.' : !an.series[tf] ? 'Reload the page to see the ' + tf + ' chart.' : '';
+    if (say) {
+      stopGlide(); view.id = null; view.bars = null; view.S = null; view.pick = null;
+      const g = cv.getContext('2d');
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, view.W, CHART_H);
+      g.font = '11px "IBM Plex Mono", ui-monospace, monospace'; g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = view.skin.muted; g.fillText(say, 12, 24);
+      if (note) note.textContent = '';
+      cv.setAttribute('aria-label', say);
+      renderBar();
+      return;
+    }
+    const daily = tf === 'daily', S = an.series[tf], sk = view.skin;
+    syncView(a.id, tf, bars);
     const plan = an[state.horizon];
-    const planOnTf = plan && plan.ok && ((plan.tf === 'daily') === daily); // weekly levels also show on the monthly chart
-    let lo = Infinity, hi = -Infinity;
-    bars.forEach(b => { if (b.l < lo) lo = b.l; if (b.h > hi) hi = b.h; });
-    const barLo = lo, barHi = hi;
-    for (let i = 0; i < N; i++) { const u = S.bb.up[off + i], l = S.bb.lo[off + i]; if (u != null) { if (u > hi) hi = u; if (l < lo) lo = l; } }
+    view.asset = a; view.S = S;
+    view.plan = plan && plan.ok && ((plan.tf === 'daily') === daily) ? plan : null; // weekly levels also show on the monthly chart
+    view.overlays = (daily ? [['ema20', sk.accent, 'EMA 20'], ['ema50', sk.warn, 'EMA 50'], ['sma200', sk.muted, 'SMA 200']]
+      : tf === 'weekly' ? [['ema10', sk.accent, 'EMA 10'], ['sma40', sk.warn, 'SMA 40'], ['sma200', sk.muted, 'SMA 200']]
+      : [['sma10', sk.accent, 'SMA 10'], ['sma20', sk.warn, 'SMA 20']]).filter(o => S[o[0]] && S[o[0]].some(v => v != null));
+    if (note) note.textContent = bars.length.toLocaleString('en-US') + ' finished ' + tf + ' bars, back to ' + dateStr(bars[0].t) + reach(a, hist, bars, daily) + ' Drag the chart to go back and pinch to zoom. Tap a bar for its prices, or hold and slide across the bars.';
+    renderBar(); paint(); settle();
+  }
+
+  // Why the bars start where they do, for the line under the chart.
+  function reach(a, hist, bars, daily) {
+    if (hist.saved) return ' (saved copy).';
+    if (daily && hist.older) return '. Loading older ones…';
+    if (daily && hist.pair && !hist.whole) return '. Older ones did not load, so the app will try again.';
+    if ((hist.pair || hist.bf) && bars[0].t > backTo() + 7 * DAY) return ', when ' + (a.kind === 'gold' ? 'the PAXG gold token' : hist.bf ? 'this contract' : 'it') + ' was listed on Binance.';
+    return '.';
+  }
+  let paintAt = 0;
+  function repaint() { if (!paintAt) paintAt = requestAnimationFrame(() => { paintAt = 0; paint(); }); }
+  // Draws the bars in view. It runs on every frame of a drag, so it only touches the canvas and the Newest button.
+  function paint() {
+    const bars = view.bars, S = view.S, plan = view.plan;
+    if (!bars) return;
+    const { cardBg, ink, muted, line, up, dn, accent, warn } = view.skin;
+    const cv = $('#chart'), g = cv.getContext('2d'), dpr = window.devicePixelRatio || 1, W = view.W, R = W - PAD_R;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, CHART_H);
+    g.font = '11px "IBM Plex Mono", ui-monospace, monospace'; g.lineWidth = 1;
+    const slot = slotW(), left = view.right - view.n, last = bars.length - 1;
+    const i0 = clamp(Math.floor(left + 0.001), 0, last), i1 = clamp(Math.ceil(view.right - 0.001) - 1, i0, last); // bars in view
+    const j0 = Math.max(0, i0 - 1), j1 = Math.min(last, i1 + 1); // one more on each side, so lines run on to the edges
+    const X = i => PAD_L + (i - left + 0.5) * slot;
+    // price scale: fits what is in view
+    let hiI = i0, loI = i0;
+    for (let i = i0; i <= i1; i++) { if (bars[i].h > bars[hiI].h) hiI = i; if (bars[i].l < bars[loI].l) loI = i; }
+    const barHi = bars[hiI].h, barLo = bars[loI].l;
+    let hi = barHi, lo = barLo;
+    for (let i = i0; i <= i1; i++) { const u = S.bb.up[i], l = S.bb.lo[i]; if (u != null) { if (u > hi) hi = u; if (l < lo) lo = l; } }
     // a wide band must not squash the bars or push the scale under zero
     lo = Math.max(lo, barLo - (barHi - barLo) * 0.2, barLo * 0.7); hi = Math.min(hi, barHi + (barHi - barLo) * 0.2);
+    const levels = i1 === last ? plan : null; // the plan is about now, so its levels leave with the newest bar
     const marks = [];
-    if (planOnTf && plan.zone) {
-      marks.push(plan.zone.lo, plan.stop.p);
-      plan.targets.forEach(t => marks.push(t.p));
-    } else if (planOnTf && plan.dca) { plan.dca.slice(0, 2).forEach(d => marks.push(d.p)); plan.targets.slice(0, 1).forEach(t => marks.push(t.p)); }
+    if (levels && levels.zone) {
+      marks.push(levels.zone.lo, levels.stop.p);
+      levels.targets.forEach(t => marks.push(t.p));
+    } else if (levels && levels.dca) { levels.dca.slice(0, 2).forEach(d => marks.push(d.p)); levels.targets.slice(0, 1).forEach(t => marks.push(t.p)); }
     marks.forEach(m => { if (m > hi && m < hi * 1.35) hi = m; if (m < lo && m > lo * 0.65) lo = m; });
-    const padY = (hi - lo) * 0.05 || 1; lo -= padY; hi += padY;
+    const padY = (hi - lo) * 0.05 || hi * 0.01 || 1; lo -= padY; hi += padY;
     if (lo <= 0) lo = barLo * 0.6;
-    const X = i => padL + (i + 0.5) * (W - padL - padR) / N;
-    const Y = v => top + (hi - v) / (hi - lo) * priceH;
-    // grid + axis
-    g.strokeStyle = line; g.fillStyle = muted; g.lineWidth = 1; g.textAlign = 'left'; g.textBaseline = 'middle';
+    const Y = v => PRICE_Y + (hi - v) / (hi - lo) * PRICE_H;
+    const RY = v => RSI_Y + (100 - v) / 100 * RSI_H;
+    // grid + axes
+    const [ticks, tickTf] = timeTicks(i0, i1, slot), pi = pickIndex(), fi = pi < 0 ? last : pi;
+    const tagY = pi >= 0 && X(pi) >= PAD_L && X(pi) <= R ? Y(bars[pi].c) : -99; // the tapped price covers this part of the axis
+    g.strokeStyle = line; g.fillStyle = muted; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.beginPath();
     for (let k = 0; k <= 4; k++) {
       const v = lo + (hi - lo) * k / 4, y = Math.round(Y(v)) + 0.5;
-      g.beginPath(); g.moveTo(padL, y); g.lineTo(W - padR, y); g.stroke();
-      g.fillText(lvl(v), W - padR + 5, y);
+      g.moveTo(PAD_L, y); g.lineTo(R, y); if (Math.abs(y - tagY) > 14) g.fillText(lvl(v), R + 5, y);
     }
+    ticks.forEach(i => { const x = Math.round(X(i)) + 0.5; if (x > PAD_L && x < R) { g.moveTo(x, PRICE_Y); g.lineTo(x, PRICE_Y + PRICE_H); g.moveTo(x, RSI_Y); g.lineTo(x, RSI_Y + RSI_H); } });
+    g.stroke();
+    g.textAlign = 'center'; g.textBaseline = 'top';
+    const free = (x, w) => x - w >= 0 && x + w <= R + 8 && (pi < 0 || Math.abs(x - X(pi)) > w + 42); // clear of the edges and of the tapped date
+    ticks.forEach(i => { const x = X(i), s = barDate(bars[i].t, tickTf), w = g.measureText(s).width / 2; if (free(x, w)) g.fillText(s, x, RSI_Y + RSI_H + 6); });
+    // everything priced is clipped to the plot
+    g.save(); g.beginPath(); g.rect(PAD_L, PRICE_Y - 2, R - PAD_L, PRICE_H + 4); g.clip();
+    const trace = (arr, y) => { let on = false; g.beginPath(); for (let i = j0; i <= j1; i++) { const v = arr[i]; if (v == null) continue; if (on) g.lineTo(X(i), y(v)); else { g.moveTo(X(i), y(v)); on = true; } } return on; };
     // bollinger band
-    const clampY = v => Math.max(top, Math.min(top + priceH, Y(v)));
-    g.beginPath();
-    let started = false;
-    for (let i = 0; i < N; i++) { const u = S.bb.up[off + i]; if (u == null) continue; if (!started) { g.moveTo(X(i), clampY(u)); started = true; } else g.lineTo(X(i), clampY(u)); }
-    for (let i = N - 1; i >= 0; i--) { const l = S.bb.lo[off + i]; if (l == null) continue; g.lineTo(X(i), clampY(l)); }
-    if (started) { g.closePath(); g.globalAlpha = 0.10; g.fillStyle = accent; g.fill(); g.globalAlpha = 1; }
+    if (trace(S.bb.up, Y)) {
+      for (let i = j1; i >= j0; i--) { const l = S.bb.lo[i]; if (l != null) g.lineTo(X(i), Y(l)); }
+      g.closePath(); g.globalAlpha = 0.10; g.fillStyle = accent; g.fill(); g.globalAlpha = 1;
+    }
     // plan marks
     const usedY = [];
     const hl = (v, col, txt) => {
       if (v < lo || v > hi) return;
       const y = Math.round(Y(v)) + 0.5;
-      g.setLineDash([5, 4]); g.strokeStyle = col; g.beginPath(); g.moveTo(padL, y); g.lineTo(W - padR, y); g.stroke(); g.setLineDash([]);
+      g.setLineDash([5, 4]); g.strokeStyle = col; g.beginPath(); g.moveTo(PAD_L, y); g.lineTo(R, y); g.stroke(); g.setLineDash([]);
       if (usedY.some(u => Math.abs(u - y) < 13)) return; // keep labels from sitting on each other
       usedY.push(y);
-      g.fillStyle = col; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText(txt, padL + 4, y - 2);
+      g.fillStyle = col; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText(txt, PAD_L + 4, y - 2);
     };
-    g.save(); g.beginPath(); g.rect(padL, top - 2, W - padL - padR, priceH + 4); g.clip();
-    if (planOnTf && plan.zone) {
-      g.globalAlpha = 0.22; g.fillStyle = plan.counter ? warn : up;
-      g.fillRect(padL, clampY(plan.zone.hi), W - padL - padR, Math.max(2, clampY(plan.zone.lo) - clampY(plan.zone.hi)));
-      g.globalAlpha = 1;
-      hl(plan.stop.p, dn, 'Invalidation');
-      plan.targets.forEach((t, k) => hl(t.p, accent, 'Exit ' + (k + 1)));
-    } else if (planOnTf && plan.dca) {
-      plan.dca.forEach((d, k) => hl(d.p, up, 'DCA ' + (k + 1)));
-      plan.targets.forEach((t, k) => hl(t.p, accent, 'Level above ' + (k + 1)));
+    if (levels && levels.zone) {
+      const y1 = Y(levels.zone.hi), y2 = Y(levels.zone.lo);
+      g.globalAlpha = 0.22; g.fillStyle = levels.counter ? warn : up; g.fillRect(PAD_L, y1, R - PAD_L, Math.max(2, y2 - y1)); g.globalAlpha = 1;
+      hl(levels.stop.p, dn, 'Invalidation');
+      levels.targets.forEach((t, k) => hl(t.p, accent, 'Exit ' + (k + 1)));
+    } else if (levels && levels.dca) {
+      levels.dca.forEach((d, k) => hl(d.p, up, 'DCA ' + (k + 1)));
+      levels.targets.forEach((t, k) => hl(t.p, accent, 'Level above ' + (k + 1)));
     }
     // candles, or a closing line over each bar's range when the bars are too many to tell apart
-    const slot = (W - padL - padR) / N, dense = slot < 2.5;
-    const bw = Math.max(1, Math.min(7, slot * 0.62));
+    const dense = slot < 2.5, bw = Math.max(1, Math.min(14, slot * 0.62));
     if (dense) {
-      g.strokeStyle = muted; g.globalAlpha = 0.4; g.beginPath();
-      bars.forEach((b, i) => { const x = Math.round(X(i)) + 0.5; g.moveTo(x, Y(b.h)); g.lineTo(x, Y(b.l)); });
+      g.strokeStyle = muted; g.globalAlpha = 0.4; g.lineWidth = Math.min(1, slot); g.beginPath();
+      for (let i = j0; i <= j1; i++) { const x = X(i); g.moveTo(x, Y(bars[i].h)); g.lineTo(x, Y(bars[i].l)); }
       g.stroke(); g.globalAlpha = 1;
       g.strokeStyle = ink; g.lineWidth = 1.4; g.beginPath();
-      bars.forEach((b, i) => { if (i) g.lineTo(X(i), Y(b.c)); else g.moveTo(X(i), Y(b.c)); });
+      for (let i = j0; i <= j1; i++) { if (i > j0) g.lineTo(X(i), Y(bars[i].c)); else g.moveTo(X(i), Y(bars[i].c)); }
       g.stroke(); g.lineWidth = 1;
-    } else bars.forEach((b, i) => {
-      const col = b.c >= b.o ? up : dn, x = X(i);
-      g.strokeStyle = col; g.fillStyle = col;
-      g.beginPath(); g.moveTo(Math.round(x) + 0.5, Y(b.h)); g.lineTo(Math.round(x) + 0.5, Y(b.l)); g.stroke();
-      const y1 = Y(Math.max(b.o, b.c)), y2 = Y(Math.min(b.o, b.c)), bh = Math.max(1, y2 - y1);
-      if (b.c >= b.o && bw >= 3 && bh >= 3) { g.fillStyle = cardBg; g.fillRect(x - bw / 2, y1, bw, bh); g.strokeRect(Math.round(x - bw / 2) + 0.5, Math.round(y1) + 0.5, Math.round(bw) - 1, Math.round(bh) - 1); } // rising bars are hollow
-      else g.fillRect(x - bw / 2, y1, bw, bh);
-    });
+    } else for (let i = j0; i <= j1; i++) {
+      const b = bars[i], rise = b.c >= b.o, x = X(i), y1 = Y(Math.max(b.o, b.c)), y2 = Y(Math.min(b.o, b.c)), bh = Math.max(1, y2 - y1);
+      g.strokeStyle = g.fillStyle = rise ? up : dn;
+      if (rise && bw >= 3 && bh >= 3) { // rising bars are hollow
+        g.beginPath(); g.moveTo(x, Y(b.h)); g.lineTo(x, y1); g.moveTo(x, y2); g.lineTo(x, Y(b.l)); g.stroke();
+        g.strokeRect(x - bw / 2 + 0.5, y1 + 0.5, bw - 1, bh - 1);
+      } else { g.beginPath(); g.moveTo(x, Y(b.h)); g.lineTo(x, Y(b.l)); g.stroke(); g.fillRect(x - bw / 2, y1, bw, bh); }
+    }
     // overlays
-    overlays.forEach(o => {
-      const arr = S[o[0]]; g.strokeStyle = o[1]; g.lineWidth = 1.5; g.beginPath(); let st = false;
-      for (let i = 0; i < N; i++) { const v = arr[off + i]; if (v == null) continue; const y = Y(v); if (!st) { g.moveTo(X(i), y); st = true; } else g.lineTo(X(i), y); }
-      g.stroke(); g.lineWidth = 1;
-    });
+    g.lineWidth = 1.5;
+    view.overlays.forEach(o => { g.strokeStyle = o[1]; if (trace(S[o[0]], Y)) g.stroke(); });
+    g.lineWidth = 1;
     g.restore();
-    // legend
-    let lx = padL + 2; g.textBaseline = 'middle'; g.textAlign = 'left';
-    (dense ? [['close', ink, 'Close']] : []).concat(overlays, started ? [['bb', accent, 'Bands']] : []).forEach(o => { g.fillStyle = o[1]; g.globalAlpha = o[0] === 'bb' ? 0.35 : 1; g.fillRect(lx, 5, 10, 4); g.globalAlpha = 1; g.fillStyle = muted; g.fillText(o[2], lx + 14, 8); lx += 22 + g.measureText(o[2]).width; });
+    // highest and lowest price in view
+    g.fillStyle = ink; g.strokeStyle = ink; g.textBaseline = 'middle';
+    [[hiI, barHi, -1], [loI, barLo, 1]].forEach(m => {
+      const x = clamp(X(m[0]), PAD_L, R), y = clamp(Y(m[1]) + m[2] * 5, PRICE_Y - 6, PRICE_Y + PRICE_H + 6), side = x > (PAD_L + R) / 2 ? -1 : 1, s = short(m[1]);
+      const w = g.measureText(s).width, tx = x + side * 14;
+      g.globalAlpha = 0.8; g.fillStyle = cardBg; g.fillRect(side > 0 ? tx - 2 : tx - w - 2, y - 7, w + 4, 14); g.globalAlpha = 1;
+      g.fillStyle = ink; g.beginPath(); g.moveTo(x + side * 2, y); g.lineTo(x + side * 11, y); g.stroke();
+      g.textAlign = side > 0 ? 'left' : 'right'; g.fillText(s, tx, y);
+    });
+    if (dense) { g.fillStyle = muted; g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillText('Line: close', PAD_L + 100, RSI_Y - 3); }
     // RSI panel
-    g.strokeStyle = line; g.strokeRect(padL + 0.5, rsiTop + 0.5, W - padL - padR - 1, rsiH);
-    const RY = v => rsiTop + (100 - v) / 100 * rsiH;
-    [30, 70].forEach(v => { g.setLineDash([2, 3]); g.beginPath(); g.moveTo(padL, Math.round(RY(v)) + 0.5); g.lineTo(W - padR, Math.round(RY(v)) + 0.5); g.stroke(); g.setLineDash([]); g.fillStyle = muted; g.fillText(String(v), W - padR + 5, RY(v)); });
-    g.strokeStyle = ink; g.lineWidth = 1.3; g.beginPath(); let st2 = false;
-    for (let i = 0; i < N; i++) { const v = S.rsi[off + i]; if (v == null) continue; if (!st2) { g.moveTo(X(i), RY(v)); st2 = true; } else g.lineTo(X(i), RY(v)); }
-    g.stroke(); g.lineWidth = 1;
-    g.fillStyle = muted; g.textBaseline = 'bottom'; g.fillText(st2 ? 'RSI 14' : 'RSI 14 needs more bars', padL + 4, rsiTop - 2);
-    // dates
-    g.textBaseline = 'top'; g.fillStyle = muted;
-    const d0 = new Date(bars[0].t), d1 = new Date(bars[N - 1].t);
-    const f = d => d.toLocaleDateString('en-GB', tf === 'monthly' ? { month: 'short', year: '2-digit', timeZone: 'UTC' } : { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'UTC' });
-    g.textAlign = 'left'; g.fillText(f(d0), padL, rsiTop + rsiH + 5);
-    g.textAlign = 'right'; g.fillText(f(d1), W - padR, rsiTop + rsiH + 5);
-    const yrs = (bars[N - 1].t - bars[0].t + (daily ? 1 : tf === 'weekly' ? 7 : 30.44) * DAY) / (365.25 * DAY);
-    if (note) note.textContent = N + ' finished ' + tf + ' bars, about ' + (yrs >= 1 ? (Math.round(yrs * 10) / 10) + (Math.round(yrs * 10) === 10 ? ' year' : ' years') : Math.max(1, Math.round(yrs * 12)) + ' months') + '.' + (dense ? ' Too many for candles on this screen, so it shows the closing price as a line over each bar\'s range.' : '');
-    const shown = [overlays.length ? 'moving averages' : '', started ? 'Bollinger Bands' : '', st2 ? 'RSI' : ''].filter(Boolean);
-    cv.setAttribute('aria-label', (a.name || a.sym) + ' ' + tf + (dense ? ' closing prices from ' : ' candles from ') + f(d0) + ' to ' + f(d1) + (shown.length ? ' with ' + shown.join(', ') : '') + '.');
+    g.strokeStyle = line; g.strokeRect(PAD_L + 0.5, RSI_Y + 0.5, R - PAD_L - 1, RSI_H);
+    [30, 70].forEach(v => { const y = Math.round(RY(v)) + 0.5; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(PAD_L, y); g.lineTo(R, y); g.stroke(); g.setLineDash([]); g.fillStyle = muted; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(String(v), R + 5, y); });
+    g.save(); g.beginPath(); g.rect(PAD_L, RSI_Y, R - PAD_L, RSI_H); g.clip();
+    g.strokeStyle = ink; g.lineWidth = 1.3; if (trace(S.rsi, RY)) g.stroke(); g.lineWidth = 1;
+    g.restore();
+    g.fillStyle = muted; g.textAlign = 'left'; g.textBaseline = 'bottom';
+    g.fillText('RSI 14' + (S.rsi[fi] != null ? '  ' + S.rsi[fi].toFixed(1) : S.rsi.some(v => v != null) ? '' : ' needs more bars'), PAD_L + 4, RSI_Y - 3);
+    if (pi >= 0) crosshair(g, pi, X(pi), Y, RY, R);
+    const away = $('#toNewest'), hide = view.right >= homeRight() - 0.5;
+    if (away && away.hidden !== hide) away.hidden = hide;
+  }
+  function crosshair(g, i, x, Y, RY, R) {
+    const { cardBg, ink } = view.skin, b = view.bars[i], y = Y(b.c), r = view.S.rsi[i];
+    if (x < PAD_L || x > R) return;
+    g.strokeStyle = ink; g.fillStyle = ink; g.setLineDash([3, 3]); g.globalAlpha = 0.7; g.beginPath();
+    g.moveTo(Math.round(x) + 0.5, PRICE_Y - 2); g.lineTo(Math.round(x) + 0.5, RSI_Y + RSI_H); g.moveTo(PAD_L, Math.round(y) + 0.5); g.lineTo(R, Math.round(y) + 0.5);
+    g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+    [y, r == null ? null : RY(r)].forEach(v => { if (v == null) return; g.beginPath(); g.arc(x, v, 3, 0, 7); g.fill(); });
+    const tag = (s, tx, ty, w) => { g.fillStyle = ink; g.fillRect(tx, ty - 8, w, 16); g.fillStyle = cardBg; g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillText(s, tx + w / 2, ty + 0.5); };
+    tag(short(b.c), R, y, PAD_R);
+    const d = barDate(b.t, view.tf), w = g.measureText(d).width + 12;
+    tag(d, clamp(x - w / 2, 0, R - w + PAD_R), RSI_Y + RSI_H + 11, w);
+  }
+  // Bars that start a new week, month, quarter or year, whichever leaves room for the dates.
+  const barDays = tf => (tf === 'daily' ? 1 : tf === 'weekly' ? 7 : 30.44);
+  const ymd = f => t => f(new Date(t));
+  const TICKS = [
+    [1, t => Math.floor(t / DAY)], [7, t => Math.floor((t / DAY + 3) / 7)], [14, t => Math.floor((t / DAY + 3) / 14)],
+    [30.44, ymd(d => d.getUTCFullYear() * 12 + d.getUTCMonth())], [91.3, ymd(d => d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3))],
+    [182.6, ymd(d => d.getUTCFullYear() * 2 + Math.floor(d.getUTCMonth() / 6))], [365.25, ymd(d => d.getUTCFullYear())], [730.5, ymd(d => Math.floor(d.getUTCFullYear() / 2))], [1826, ymd(d => Math.floor(d.getUTCFullYear() / 5))]
+  ];
+  function timeTicks(i0, i1, slot) {
+    const bars = view.bars, perDay = slot / barDays(view.tf), [days, key] = TICKS.find(x => x[0] * perDay >= 68) || TICKS[TICKS.length - 1], out = [];
+    for (let i = Math.max(1, i0); i <= i1; i++) if (key(bars[i].t) !== key(bars[i - 1].t)) out.push(i);
+    return [out, days < 30 ? view.tf : 'monthly'];
+  }
+  // A price for tight places: no cents from 1,000 up.
+  const short = x => (Math.abs(x) >= 1000 ? x.toLocaleString('en-US', { maximumFractionDigits: 0 }) : fmt(x));
+  const bigNum = x => (x >= 1e9 ? (x / 1e9).toFixed(2) + 'B' : x >= 1e6 ? (x / 1e6).toFixed(2) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(2) + 'K' : x.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+
+  // The prices of the tapped bar above the chart, or of the newest finished bar when none is tapped.
+  function renderBar() {
+    const el = $('#bar'), leg = $('#legend');
+    if (!el || !leg) return;
+    const put = (e, h) => { if (e.dataset.h !== h) { e.dataset.h = h; e.innerHTML = h; } }; // only touch the page when something changed
+    if (!view.bars) { [el, leg, $('#barDate'), $('#barMore')].forEach(e => put(e, '')); $('#barBtns').hidden = $('#toNewest').hidden = true; return; }
+    const pi = pickIndex(), i = pi < 0 ? view.bars.length - 1 : pi, b = view.bars[i], p = view.bars[i - 1], tf = view.tf, a = view.asset, S = view.S;
+    const when = tf === 'monthly' ? new Date(b.t).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+      : tf === 'weekly' ? 'Week of ' + dateStr(b.t) : new Date(b.t).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' }) + ' ' + dateStr(b.t);
+    const d = p ? b.c - p.c : null, cls = d == null ? '' : d >= 0 ? 'up' : 'dn';
+    const cell = (k, v, c) => '<div><dt>' + k + '</dt><dd class="num' + (c ? ' ' + c : '') + '">' + fmt(v) + '</dd></div>';
+    put($('#barDate'), '<b>' + esc(when) + '</b>' + (pi < 0 ? ' <small>newest bar</small>' : ''));
+    put(el, cell('Open', b.o) + cell('High', b.h) + cell('Low', b.l) + cell('Close', b.c, b.c >= b.o ? 'up' : 'dn'));
+    put($('#barMore'), '<span>' + (d == null ? 'Oldest bar' : '<b class="num ' + cls + '">' + (d > 0 ? '+' : '') + (Math.abs(d) < 1 && b.c >= 1 ? d.toFixed(2) : short(d)) + ' (' + pct(b.c / p.c - 1, 2) + ')</b> vs prior close') + '</span>' +
+      (b.v > 0 ? '<span>Vol <b class="num">' + bigNum(b.v) + '</b>' + (a.kind === 'crypto' ? ' ' + esc(a.sym) : a.kind === 'gold' ? ' PAXG' : '') + '</span>' : ''));
+    put(leg, view.overlays.map(o => '<span><i style="background:' + esc(o[1]) + '"></i>' + o[2] + ' <b class="num">' + (S[o[0]][i] == null ? '–' : short(S[o[0]][i])) + '</b></span>').join('') +
+      (S.bb.up.some(v => v != null) ? '<span><i class="band"></i>Bands <b class="num">' + (S.bb.up[i] == null ? '–' : short(S.bb.lo[i]) + ' to ' + short(S.bb.up[i])) + '</b></span>' : ''));
+    $('#barBtns').hidden = pi < 0;
+    $('#barPrev').disabled = i <= 0; $('#barNext').disabled = i >= view.bars.length - 1;
+  }
+  // Picks a bar and, when it is out of view, brings it back in.
+  function pickBar(i, follow) {
+    if (!view.bars) return;
+    view.pick = i == null ? null : view.bars[clamp(i, 0, view.bars.length - 1)].t;
+    const k = pickIndex();
+    if (follow && k >= 0) { stopGlide(); view.right = clamp(view.right, k + 1, k + view.n); clampView(); }
+    renderBar(); repaint();
+  }
+  function goNewest() { stopGlide(); view.pick = null; view.right = Infinity; if (view.bars) { clampView(); renderBar(); repaint(); settle(); } }
+  // Once the chart stops moving, say what it shows for screen readers.
+  function settle() {
+    if (!view.bars) return;
+    const a = view.asset, last = view.bars.length - 1, i0 = clamp(Math.floor(view.right - view.n + 0.001), 0, last), i1 = clamp(Math.ceil(view.right - 0.001) - 1, i0, last);
+    const shown = view.overlays.map(o => o[2]).concat(view.S.bb.up.some(v => v != null) ? ['Bollinger Bands'] : [], view.S.rsi.some(v => v != null) ? ['RSI'] : []);
+    $('#chart').setAttribute('aria-label', (a.name || a.sym) + ' ' + view.tf + (slotW() < 2.5 ? ' closing prices from ' : ' candles from ') + barDate(view.bars[i0].t, view.tf) + ' to ' + barDate(view.bars[i1].t, view.tf) + (shown.length ? ' with ' + shown.join(', ') : '') + '. Arrow keys move from bar to bar.');
+  }
+
+  // ---------- chart: drag, pinch, tap ----------
+  let glideAt = 0;
+  function stopGlide() { const on = !!glideAt; if (on) { cancelAnimationFrame(glideAt); glideAt = 0; } return on; }
+  function panBy(px) { const was = view.right; view.right -= px / slotW(); clampView(); return view.right !== was; }
+  // Lets a flick run on and slow down.
+  function glide(v) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return settle();
+    let t = performance.now();
+    const step = now => {
+      const dt = Math.max(0, now - t), left = Math.exp(-dt / 325); // the share of speed left after dt ms
+      t = now; glideAt = 0;
+      if (!view.bars) return;
+      const moved = dt === 0 || panBy(v * 325 * (1 - left));
+      v *= left;
+      paint();
+      if (moved && Math.abs(v) > 0.03) glideAt = requestAnimationFrame(step); else settle();
+    };
+    glideAt = requestAnimationFrame(step);
+  }
+  function zoomTo(n, atX) { // keeps the bar under atX in its place
+    const k = view.right - view.n + (atX - PAD_L) / slotW();
+    view.zoom[view.tf] = n; clampView();
+    view.right = k + view.n - (atX - PAD_L) / slotW(); clampView();
+  }
+  function bindChart() {
+    const cv = $('#chart');
+    const HOLD = 350, SLOP = 5;
+    let m = null; // the move in progress: wait (not decided yet), pan, pinch, scrub, or page (left to the browser to scroll)
+    const px = p => p.clientX - cv.getBoundingClientRect().left;
+    const barUnder = x => clamp(Math.floor(view.right - view.n + (clamp(x, PAD_L, view.W - PAD_R - 0.01) - PAD_L) / slotW()), 0, view.bars.length - 1);
+    const scrub = x => { const i = barUnder(x); if (view.bars[i].t !== view.pick) pickBar(i); };
+    const start = p => {
+      const stopped = stopGlide();
+      m = { mode: 'wait', x0: p.clientX, y0: p.clientY, x: p.clientX, stopped, track: [] };
+      m.hold = setTimeout(() => { if (m && m.mode === 'wait' && view.bars) { m.mode = 'scrub'; scrub(px(p)); } }, HOLD);
+    };
+    const move = p => {
+      if (m.mode === 'wait') {
+        const dx = Math.abs(p.clientX - m.x0), dy = Math.abs(p.clientY - m.y0);
+        if (Math.max(dx, dy) < SLOP) return;
+        clearTimeout(m.hold);
+        m.mode = dx > dy ? 'pan' : 'page';
+      }
+      if (m.mode === 'pan') {
+        panBy(p.clientX - m.x); m.x = p.clientX;
+        const now = performance.now();
+        m.track.push([now, p.clientX]); while (m.track.length > 2 && now - m.track[0][0] > 90) m.track.shift();
+        repaint();
+      } else if (m.mode === 'scrub') scrub(px(p));
+    };
+    const end = () => {
+      clearTimeout(m.hold);
+      if (m.mode === 'wait' && !m.stopped) { const i = barUnder(m.x0 - cv.getBoundingClientRect().left); pickBar(view.bars[i].t === view.pick ? null : i); }
+      if (m.stopped && m.mode === 'wait') settle(); // a touch that only stopped the glide
+      if (m.mode === 'pan') {
+        const a = m.track[0], b = m.track[m.track.length - 1], v = a && b[0] > a[0] && performance.now() - b[0] < 60 ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+        if (Math.abs(v) > 0.1) glide(clamp(v, -4, 4)); else settle();
+      }
+      m = null;
+    };
+    const drop = () => { if (m) clearTimeout(m.hold); m = null; settle(); };
+    // Fingers. The browser keeps up and down swipes for scrolling the page; a sideways one is taken here.
+    const pinch = ts => ({ d: Math.max(10, Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY)), x: (px(ts[0]) + px(ts[1])) / 2 });
+    cv.addEventListener('touchstart', e => {
+      if (!view.bars) return;
+      const ts = e.targetTouches;
+      if (ts.length === 1) { if (m) drop(); start(ts[0]); }
+      else if (ts.length === 2 && !(m && m.mode === 'page')) { stopGlide(); if (m) clearTimeout(m.hold); m = Object.assign({ mode: 'pinch' }, pinch(ts)); }
+    }, { passive: true });
+    cv.addEventListener('touchmove', e => {
+      if (!m || !view.bars) return;
+      const ts = e.targetTouches;
+      if (m.mode === 'pinch') {
+        if (ts.length < 2) return;
+        const q = pinch(ts);
+        zoomTo(view.n * m.d / q.d, m.x); panBy(q.x - m.x); m.d = q.d; m.x = q.x; repaint();
+      } else move(ts[0]);
+      if (m.mode !== 'page' && m.mode !== 'wait' && e.cancelable) e.preventDefault();
+    }, { passive: false });
+    cv.addEventListener('touchend', e => {
+      if (!m || !view.bars) return;
+      const ts = e.targetTouches;
+      if (m.mode === 'pinch') { if (ts.length === 1) m = { mode: 'pan', x: ts[0].clientX, track: [] }; else if (!ts.length) drop(); return; }
+      if (!ts.length) end();
+    });
+    cv.addEventListener('touchcancel', drop);
+    cv.addEventListener('gesturestart', e => e.preventDefault()); // Safari would zoom the page
+    cv.addEventListener('contextmenu', e => { if (m) e.preventDefault(); });
+    // Mouse and keyboard, for a computer.
+    cv.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' || e.button || !view.bars) return; cv.setPointerCapture(e.pointerId); start(e); });
+    cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && m && view.bars) { if (m.mode === 'wait' && Math.abs(e.clientY - m.y0) >= SLOP) { clearTimeout(m.hold); m.mode = 'pan'; } move(e); } });
+    cv.addEventListener('pointerup', e => { if (e.pointerType === 'mouse' && m && view.bars) end(); });
+    cv.addEventListener('pointercancel', e => { if (e.pointerType === 'mouse') drop(); });
+    cv.addEventListener('wheel', e => {
+      if (!view.bars) return;
+      if (e.ctrlKey) { e.preventDefault(); stopGlide(); zoomTo(view.n * Math.exp(clamp(e.deltaY, -50, 50) / 100), px(e)); }
+      else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); stopGlide(); panBy(-e.deltaX); }
+      else return;
+      repaint();
+    }, { passive: false });
+    cv.addEventListener('keydown', e => {
+      if (!view.bars || e.altKey || e.ctrlKey || e.metaKey) return;
+      const i = pickIndex(), mid = PAD_L + plotW() / 2;
+      const step = d => pickBar(i < 0 ? barUnder(view.W) : i + d, true);
+      if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key === 'ArrowRight') step(1);
+      else if (e.key === 'Escape') pickBar(null);
+      else if (e.key === 'End') goNewest();
+      else if (e.key === '+' || e.key === '=') { zoomTo(view.n / 1.25, mid); repaint(); }
+      else if (e.key === '-') { zoomTo(view.n * 1.25, mid); repaint(); }
+      else return;
+      e.preventDefault(); settle();
+    });
+    const on = (id, f) => { const b = $(id); if (b) b.addEventListener('click', f); };
+    on('#barPrev', () => pickBar(pickIndex() - 1, true));
+    on('#barNext', () => pickBar(pickIndex() + 1, true));
+    on('#barClose', () => pickBar(null));
+    on('#toNewest', goNewest);
   }
 
   // ---------- render: all ----------
@@ -1050,6 +1364,7 @@
     $('#keyCancel').addEventListener('click', keyUI);
     $('#keyRemove').addEventListener('click', () => setKey('', 'Key removed.'));
     keyUI();
+    bindChart();
     window.addEventListener('resize', drawChart);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) pollFast(); });
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
