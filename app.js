@@ -664,7 +664,7 @@
     const p = an[state.horizon];
     let h = '<h3>' + HNAME[state.horizon] + '</h3>';
     const zones = zonesHTML(an, hist);
-    if (state.horizon === 'weeks') { el.innerHTML = h + weeksHTML(a, p, hist, zones) + '<section id="ml"></section>'; renderLiveNote(); renderML(a, hist); return; }
+    if (state.horizon === 'weeks') { el.innerHTML = h + weeksHTML(a, p, hist, zones); renderLiveNote(); return; }
     if (!p.ok) {
       el.innerHTML = h + '<p class="note">' + (p.flat ? 'The price has not moved in this history, so no levels can be worked out.' : 'Not enough price history for this holding period: ' + p.have + ' ' + p.tf + ' bars, and the method needs ' + p.need + '.') + '</p>';
       return;
@@ -782,38 +782,6 @@
       Forecast.INDICATORS.map((n, j) => row(n, '<b class="num">' + two(k => p.push[k][j]) + '</b>')).join('') +
       row('Average drift', '<b class="num">' + two(() => p.drift) + '</b>') + '</dl></details>';
     return h;
-  }
-  // ---------- render: machine learning, for reference (maths in ml.js) ----------
-  // ml.js is fetched the first time the 4-week view is opened, so it costs nothing at start-up.
-  let mlFile = null;
-  const mlSeen = new WeakMap(); // one result per set of weekly bars
-  function renderML(a, hist) {
-    if (!window.ML) {
-      if (!mlFile) mlFile = new Promise((done, fail) => { const s = document.createElement('script'); s.src = 'ml.js'; s.onload = done; s.onerror = () => { s.remove(); mlFile = null; fail(new Error('ml.js')); }; document.head.appendChild(s); });
-      $('#ml').innerHTML = '<h3>Machine learning, for reference</h3><p class="muted">Loading…</p>';
-      const again = html => { const el = $('#ml'); if (el && selAsset() === a) { if (html) el.innerHTML = html; else renderML(a, state.hist[a.id] || hist); } };
-      mlFile.then(() => again(), () => again('<h3>Machine learning, for reference</h3><p class="note">This part could not be loaded. Everything above works without it. Open the 4-week view again to retry.</p>'));
-      return;
-    }
-    if (!mlSeen.has(hist.weekly)) mlSeen.set(hist.weekly, ML.outlook(hist.weekly));
-    $('#ml').innerHTML = mlHTML(a, mlSeen.get(hist.weekly));
-  }
-  function mlHTML(a, p) {
-    const T = p.test, sym = esc(a.sym), four = v => '<b class="num">' + v.map(whole).join(' / ') + '</b>';
-    let h = '<h3>Machine learning, for reference</h3>';
-    if (!p.ok) return h + '<p class="note">Nothing to show for ' + sym + ' yet. The network reads the last ' + p.need + ' weekly closes in a row, and ' + sym + ' has ' + p.have + ' finished week' + (p.have === 1 ? '' : 's') + ' here.</p>';
-    h += '<p class="caveat">A second opinion from a small neural network. Across BTC, ETH, LINK and gold since 2022 it did no better than the 80% range, so go by the ranges and zones above.</p>';
-    h += '<dl class="rows">' + p.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)), '<b class="num">' + px4(w.lo) + ' to ' + px4(w.hi) + '</b><small>Chance of a rise ' + whole(w.up) + '.</small>' +
-      (T.few ? '' : '<small>Held ' + whole(T.held[k]) + ' of ' + T.n + ' past weeks. The 80% range held ' + whole(T.plain[k]) + ' of the same weeks.</small>'))).join('') + '</dl>';
-    if (T.few) h += '<p class="small muted">' + sym + ' has only ' + T.n + ' past weeks since 2022 to test this on, too few to say how often it held (that takes ' + ML.MIN_RECORD + ').</p>';
-    else {
-      const g = Math.abs(T.gain) < 0.0005 ? 'the same' : pct(Math.abs(T.gain)).replace('+', '') + (T.gain > 0 ? ' better' : ' worse');
-      h += '<h3>Its past test on ' + sym + ', weeks 1 / 2 / 3 / 4</h3><dl class="rows tight">' +
-        row('Range', '<b class="num">' + g + '</b><small>than the 80% range, counting how wide it is and how far prices went outside</small>') +
-        row('Direction right', four(T.right) + '<small>' + four(T.rise) + ' for saying "up" every time</small>') + '</dl>';
-      h += '<p class="small muted">Tested on ' + T.n + ' past weeks from ' + esc(dateStr(T.from)) + ', none of them used to train it. Four-week windows overlap, so they are worth about ' + T.windows + ' separate tests, and small differences can be luck.</p>';
-    }
-    return h + '<p class="small muted">It aims at an 80% range too. It learned from currency and oil prices up to December 2021 and reads only the last ' + ML.NEED + ' weekly closes.</p>';
   }
   // The last 12 weekly closes, the narrow and the 80% range of the next four weeks and the confluence zones that lie in the 80% range.
   function weeksChart(p, hist) {
