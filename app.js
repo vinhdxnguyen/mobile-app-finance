@@ -650,7 +650,7 @@
     oversold: 'Stretched downward', pullback: 'Pullback inside an uptrend', rally: 'Rally inside a downtrend', neutral: 'Neutral'
   };
   const row = (k, v, cls) => '<div class="row' + (cls ? ' ' + cls : '') + '"><dt>' + k + '</dt><dd>' + v + '</dd></div>';
-  const HNAME = { weeks: 'Next 4 weeks', short: 'Short term, 1 to 3 months', medium: 'Medium term, 3 to 12 months', long: 'Long term, 12 months or more' };
+  const HNAME = { weeks: 'Price range, next 4 weeks', short: 'Short term, 1 to 3 months', medium: 'Medium term, 3 to 12 months', long: 'Long term, 12 months or more' };
 
   const asOfText = p => (p.tf === 'weekly' ? 'weekly bars up to the week of ' : 'daily bars up to ') + esc(dateStr(p.asOf));
   function renderPlan() {
@@ -741,38 +741,40 @@
     const saved = hist.saved ? '<div class="tags"><span class="tag mid">Saved copy, not live</span></div>' : '';
     const range = w => px4(w.lo) + ' to ' + px4(w.hi);
     if (!p.ok) {
-      let h = saved + '<p class="note">' + (p.flat ? 'The price has not moved in this history, so nothing can be predicted.' : 'No prediction for ' + esc(a.sym) + ' yet: it has ' + p.have + ' finished weekly bars and the method needs ' + p.need + ' (about 3 years), two years to learn from and one to be tested on.') + '</p>';
+      let h = saved + '<p class="note">' + (p.flat ? 'The price has not moved in this history, so nothing can be predicted.' : esc(a.sym) + ' has ' + p.have + ' finished weekly bars, too few to test on its own past (that takes ' + p.need + ', about 3 years).') + '</p>';
       if (p.range) {
-        h += '<p class="caveat">Research only, not financial advice. This is only the usual size of its moves, with no direction. It is not certain.</p>';
+        h += '<p class="caveat">Research only, not financial advice. This 80% range comes from the usual size of its daily moves and it is not certain. The same kind of range held 80 to 84% of the time on 469 US stocks from 2014 to 2018.</p>';
         h += '<p class="small muted">From the close of ' + esc(dateStr(p.range.asOf)) + ', ' + fmt(p.range.close) + ', and ' + p.range.bars + ' daily bars.</p>';
-        h += '<dl class="rows">' + p.range.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)), '<b class="num">' + range(w) + '</b><small>about 8 times in 10, if moves stay their usual size</small>')).join('') + '</dl>';
+        h += '<dl class="rows">' + p.range.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)), '<b class="num">' + range(w) + '</b><small>' + pct(w.lo / p.range.close - 1) + ' to ' + pct(w.hi / p.range.close - 1) + '</small>')).join('') + '</dl>';
       }
       return h;
     }
-    const T = p.test, wk = f => [0, 1, 2, 3].map(f), four = v => '<b class="num">' + v.map(whole).join(' / ') + '</b>';
+    const T = p.test, end = p.weeks[3], four = v => '<b class="num">' + v.map(whole).join(' / ') + '</b>';
     let h = saved;
-    h += '<p class="verdict">' + (T.beats ? 'In ' + T.n + ' past weeks this prediction did better than simple guesses. That can still be luck.'
-      : 'In ' + T.n + ' past weeks this prediction was no better than simple guesses. Read the range, not the path or the chances.') + '</p>';
-    h += '<p class="caveat">Research only, not financial advice. This prediction is calculated from past prices and it is not certain. Prices can leave the range.</p>';
+    h += '<p class="verdict">80% range for the next 4 weeks: ' + range(end) + '. In ' + T.n + ' past weeks, the price 4 weeks later was inside such a range ' + whole(T.inside[3]) + ' of the time.</p>';
+    h += '<p class="caveat">Research only, not financial advice. This range is calculated from past prices and it is not certain. Prices can leave it.</p>';
     h += weeksChart(p, hist);
     h += '<p class="small muted">From the weekly close of ' + esc(dateStr(p.asOf)) + ', ' + fmt(p.close) + '. It changes once a week, when the next weekly bar closes.</p>';
     h += '<dl class="rows">' + p.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)),
-      '<b class="num">' + px4(w.mid) + '</b> <span class="num small muted">' + pct(w.mid / p.close - 1) + '</span><small>80% range ' + range(w) + '<br>Chance of a rise ' + whole(w.up) + '</small>')).join('') + '</dl>';
+      '<b class="num">' + range(w) + '</b><small>' + pct(w.lo / p.close - 1) + ' to ' + pct(w.hi / p.close - 1) + '. Held ' + whole(T.inside[k]) + ' of past weeks</small>')).join('') + '</dl>';
+    h += '<p class="small muted">The aim is 80%. ' + T.n + ' past weeks from ' + esc(dateStr(T.from)) + ' were each predicted with only the prices known then. Four-week windows overlap, so they are worth about ' + T.windows + ' separate tests.</p>';
+    h += '<p class="note" id="liveNote"></p>';
+    // direction, kept for research
+    const two = f => pct(f(0) + f(1)) + ' / ' + pct(f(2) + f(3));
+    h += '<details><summary>Direction, for research</summary><p class="small">' + (T.beats ? 'In past weeks this path did better than simple guesses. That can still be luck.' : 'In past weeks this path was no better than simple guesses, so do not lean on it.') + '</p>';
+    h += '<dl class="rows tight">' + p.weeks.map((w, k) => row('Week ' + (k + 1), '<b class="num">' + px4(w.mid) + '</b> <span class="num small muted">' + pct(w.mid / p.close - 1) + '</span><small>Chance of a rise ' + whole(w.up) + '</small>')).join('') + '</dl>';
     h += '<h3>Can it turn inside 4 weeks?</h3><dl class="rows tight">' + SHAPES.map((s, k) => row(s, '<b class="num">' + whole(p.shape[k]) + '</b>')).join('') + '</dl>';
     h += '<p class="small muted">Weeks 1 and 2 together, then weeks 3 and 4. A blind guess gives each shape 25%. The shape this method pointed to came true in ' + whole(T.shapeHit) + ' of past weeks.</p>';
     h += '<h3>Past test, weeks 1 / 2 / 3 / 4</h3><dl class="rows tight">' +
       row('Direction right', four(T.hit) + '<small>a coin flip gets 50%</small>') +
       row('Always "up"', four(T.rise) + '<small>how often saying "up" every time was right</small>') +
-      row('Range held', four(T.inside) + '<small>the aim is 80%</small>') +
       row('Error', '<b class="num">' + (Math.abs(T.skill) < 0.0005 ? 'the same' : pct(Math.abs(T.skill)).replace('+', '') + (T.skill > 0 ? ' smaller' : ' larger')) + '</b><small>squared error against guessing "no change"</small>') + '</dl>';
-    h += '<p class="small muted">' + T.n + ' past weeks from ' + esc(dateStr(T.from)) + ', each predicted with only the prices known then. Four-week windows overlap, so this is worth about ' + T.windows + ' separate tests. That is enough to notice a strong pattern, not a small one.</p>';
-    const two = f => pct(f(0) + f(1)) + ' / ' + pct(f(2) + f(3));
-    h += '<details><summary>What pushes the path</summary><p class="small muted">Share of each indicator in weeks 1 and 2 / weeks 3 and 4.</p><dl class="rows tight">' +
+    h += '<h3>What pushes the path</h3><p class="small muted">Share of each indicator in weeks 1 and 2 / weeks 3 and 4.</p><dl class="rows tight">' +
       Forecast.INDICATORS.map((n, j) => row(n, '<b class="num">' + two(k => p.push[k][j]) + '</b>')).join('') +
       row('Average drift', '<b class="num">' + two(() => p.drift) + '</b>') + '</dl></details>';
-    return h + '<p class="note" id="liveNote"></p>';
+    return h;
   }
-  // The last 12 weekly closes, the predicted path and its 80% range.
+  // The last 12 weekly closes and the 80% range of the next four.
   function weeksChart(p, hist) {
     const past = hist.weekly.slice(-12).map(b => b.c), W = 336, H = 178, L = 4, R = 58, top = 12, bot = 26, n = past.length + 4;
     const all = past.concat(p.weeks.map(w => w.lo), p.weeks.map(w => w.hi)), min = Math.min.apply(null, all), max = Math.max.apply(null, all);
@@ -781,12 +783,10 @@
     const from = [X(i0), Y(p.close)], pts = f => p.weeks.map((w, k) => [X(i0 + k + 1), Y(f(w))]);
     const band = line([from].concat(pts(w => w.hi), pts(w => w.lo).reverse())) + 'Z';
     const label = (v, cls, y) => '<text class="' + cls + '" x="' + (W - R + 6) + '" y="' + (y + 4) + '">' + px4(v) + '</text>';
-    const midY = Math.min(Math.max(Y(end.mid), Y(end.hi) + 14), Y(end.lo) - 14);
-    return '<svg class="fan" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Last 12 weekly closes, then the predicted path to ' + px4(end.mid) + ' by ' + esc(day(end.end)) + ' with an 80% range of ' + px4(end.lo) + ' to ' + px4(end.hi) + '">' +
+    return '<svg class="fan" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Last 12 weekly closes, then the 80% range, ' + px4(end.lo) + ' to ' + px4(end.hi) + ' by ' + esc(day(end.end)) + '">' +
       '<line class="now" x1="' + X(i0) + '" x2="' + X(i0) + '" y1="' + top + '" y2="' + (H - bot) + '"/><path class="band" d="' + band + '"/>' +
-      '<path class="past" d="' + line(past.map((v, i) => [X(i), Y(v)])) + '"/><path class="path" d="' + line([from].concat(pts(w => w.mid))) + '"/>' +
-      pts(w => w.mid).map(q => '<circle class="dotp" cx="' + q[0] + '" cy="' + q[1] + '" r="4"/>').join('') +
-      label(end.hi, 'soft', Y(end.hi)) + label(end.mid, 'main', midY) + label(end.lo, 'soft', Y(end.lo)) +
+      '<path class="past" d="' + line(past.map((v, i) => [X(i), Y(v)])) + '"/><path class="edge" d="' + line([from].concat(pts(w => w.hi))) + line([from].concat(pts(w => w.lo))) + '"/>' +
+      label(end.hi, 'main', Y(end.hi)) + label(end.lo, 'main', Y(end.lo)) +
       '<text class="soft" x="' + L + '" y="' + (H - 8) + '">' + esc(day(p.asOf - 77 * DAY)) + '</text><text class="soft" text-anchor="middle" x="' + X(i0) + '" y="' + (H - 8) + '">' + esc(day(p.asOf)) + '</text>' +
       '<text class="soft" text-anchor="end" x="' + (W - R + 6) + '" y="' + (H - 8) + '">' + esc(day(end.end)) + '</text></svg>';
   }

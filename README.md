@@ -1,6 +1,6 @@
 # Price monitor
 
-A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods. A 4-week view combines five indicators into a week-by-week prediction with a range, and shows how that prediction did on past prices.
+A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods. A 4-week view gives an 80% price range for each of the next four weeks and shows how often such a range held in the past. A direction path from five indicators is kept below it for research.
 
 Drag the chart to see past prices and tap a bar for its open, high, low, close, change and indicator values. Pinch to zoom, or hold and slide to move across the bars.
 
