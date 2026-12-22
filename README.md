@@ -1,6 +1,6 @@
 # Price monitor
 
-A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods. A 4-week view gives a range of 5% either side of the last close and an 80% price range for each of the next four weeks, and shows how often each held in the past. A direction path from five indicators is kept below it for research.
+A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods. A 4-week view gives a range of 5% either side of the last close and an 80% price range for each of the next four weeks, and shows how often each held in the past. A direction path from five indicators is kept below it for research, and so is a second opinion from a small neural network, with its own past test.
 
 Confluence zones mark the price areas where moving averages, Fibonacci levels and swing highs or lows meet, below and above the price. Tap an earlier bar to see the zones that were known on that date. In a test on past prices, the price turned at these zones about as often as at random levels, so they are reference areas and not signals.
 
@@ -13,6 +13,7 @@ For research only. This is not financial advice.
 - `index.html`: the page and its styles
 - `core.js`: the indicator and level maths
 - `forecast.js`: the 4-week prediction and its past test
+- `ml.js`: the neural network of the machine learning section, loaded when the 4-week view is opened. Trained on public domain data only: currencies (US Federal Reserve, H.10) and oil prices (US Energy Information Administration) up to December 2021
 - `app.js`: price loading, the chart and the screen
 - `snapshot.json`: saved prices from 14 December 2026, used when the price sources cannot be reached
 - `manifest.webmanifest`, `price-monitor-icon.svg`, `price-monitor-32.png`, `price-monitor-180.png`, `price-monitor-192.png`, `price-monitor-512.png`: the app icon (green candlesticks) for bookmarks and the Home Screen
