@@ -8,7 +8,7 @@
 <link rel="icon" href="price-monitor-32.png?v=2" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="price-monitor-180.png?v=2">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="claude:search" content="A phone-sized price monitor for stocks, crypto tokens and gold. Pick an asset from a strip of price chips to see its price, a daily, weekly or monthly candlestick chart covering up to 5 years with moving averages, Bollinger Bands and RSI, and research levels for short, medium and long holding periods with DCA ladders. It is a technical analysis dashboard in a calm slate and cobalt style with light and dark themes. A research tool, not financial advice.">
+<meta name="description" content="A phone-sized price monitor for stocks, crypto tokens and gold. Pick an asset from a strip of price chips to see its price, a daily, weekly or monthly candlestick chart covering up to 5 years with moving averages, Bollinger Bands and RSI, a 4-week prediction with its past test, and research levels for short, medium and long holding periods with DCA ladders. It is a technical analysis dashboard in a calm slate and cobalt style with light and dark themes. A research tool, not financial advice.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
@@ -91,6 +91,10 @@ dl.rows { margin: 0 0 10px; border-top: 1px solid var(--line); }
 .rung { display: inline-block; margin: 0 12px 2px 0; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .rung.wide { display: block; white-space: normal; margin-right: 0; } .rung i { font-style: normal; }
 .rung b { color: var(--ink); }
+.fan { display: block; width: 100%; height: auto; margin: 0 0 8px; } .fan text { font: 11px "IBM Plex Mono", ui-monospace, Menlo, monospace; fill: var(--muted); } .fan .main { fill: var(--ink); font-weight: 600; }
+.fan path { fill: none; stroke-width: 2; stroke-linejoin: round; } .fan .past { stroke: var(--ink); } .fan .path { stroke: var(--accent); } .fan .band { fill: var(--accent); fill-opacity: 0.16; stroke: none; }
+.fan .dotp { fill: var(--accent); stroke: var(--card); stroke-width: 2; } .fan .now { stroke: var(--line); }
+#plan h3 { margin-top: 14px; } #plan h3:first-child { margin-top: 0; } #plan details { margin-bottom: 10px; } #plan summary { font-weight: 600; cursor: pointer; padding: 10px 0; min-height: 44px; }
 .note { background: var(--soft); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; }
 .note.warn { background: var(--warn-soft); }
 .caveat { font-size: 13px; color: var(--ink); background: var(--warn-soft); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; }
@@ -140,9 +144,10 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
   </section>
 
   <div class="seg" id="hzSeg" role="group" aria-label="Holding period">
-    <button type="button" data-hz="short">Short<small>1 to 3 months</small></button>
-    <button type="button" data-hz="medium">Medium<small>3 to 12 months</small></button>
-    <button type="button" data-hz="long">Long<small>12 months or more</small></button>
+    <button type="button" data-hz="weeks">4 weeks<small>prediction</small></button>
+    <button type="button" data-hz="short">Short<small>1 to 3 mo</small></button>
+    <button type="button" data-hz="medium">Medium<small>3 to 12 mo</small></button>
+    <button type="button" data-hz="long">Long<small>12 mo or more</small></button>
   </div>
 
   <section class="card" id="plan"></section>
@@ -159,9 +164,11 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
       <li><b>DCA levels.</b> Short and medium term split the entry into three buys across the zone (30%, 30%, 40%, the largest at the lowest price). Long term builds a ladder of up to four deeper supports. It works out a regular buy of 1.5 times normal when price is low against its own 40-week average and the long trend is not down, and 0.5 times when price is unusually far above that average.</li>
       <li><b>Invalidation.</b> One ATR (average true range) under the zone, or just under a nearby swing low, judged on the closing price. Long term has no hard stop, only a thesis check at the 40-week average.</li>
       <li><b>Exits.</b> The first exit is the nearest real resistance above: a swing high, the recent high or a Fibonacci extension. If the reward to that exit, counted from the first buy alone, is under 1.5 times the risk (short) or 2 times (medium), or there is no chart level above to aim at, the app says there is no setup instead of forcing one.</li>
+      <li><b>Next 4 weeks.</b> Five weekly indicators are combined: trend (10-week EMA against the 40-week average), MACD histogram, RSI, the place inside the Bollinger Bands, and the distance to the nearest support against the nearest resistance (moving averages, Fibonacci levels, swing highs and lows). Each is turned into a score z, its distance from its own average in standard deviations. For each week k from 1 to 4, the expected log move is v &times; (d + &Sigma; b<sub>jk</sub> z<sub>j</sub>), where v is the weekly ATR as a share of price, d the average past move, and b comes from a ridge regression on past weeks: b = (Z&#7488;Z + 250 I)<sup>&minus;1</sup> Z&#7488;y. Every week has its own b, so the path can turn.</li>
+      <li><b>Its range and past test.</b> The 80% range is the last close &times; exp(&plusmn;1.28 s &radic;k), where s is the standard deviation of the last 52 weekly moves. The test goes back week by week, predicts with only the prices known then, and compares with "no change", the average drift and always saying "up". Volume is not used.</li>
       <li><b>Downtrend.</b> No buy zone is shown. You see the level that would repair the trend, and a bounce zone at the recent low that is marked as against the trend and never counted as a setup.</li>
     </ul>
-    <p class="small muted">Fibonacci and indicator levels are widely watched, but the statistical evidence that they predict prices is weak. Treat every level as a reference, not a forecast.</p>
+    <p class="small muted">Fibonacci and indicator levels are widely watched, but the statistical evidence that they predict prices is weak. Treat every level as a reference, not a forecast. Only the 4-week view is a prediction, and its past test is shown with it.</p>
   </details>
 
   <details class="card" id="settings">
@@ -199,10 +206,11 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
   </details>
 
   <footer>
-    <p>This app is for research only. It is not financial advice from a licensed adviser. Levels are calculated from past prices with common indicators, and they are not certain. DCA percentages are shares of a budget you set in advance.</p>
+    <p>This app is for research only. It is not financial advice from a licensed adviser. Levels and the 4-week prediction are calculated from past prices with common indicators, and they are not certain. DCA percentages are shares of a budget you set in advance.</p>
   </footer>
 </main>
 <script src="core.js"></script>
+<script src="forecast.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

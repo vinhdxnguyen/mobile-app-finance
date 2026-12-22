@@ -1,6 +1,6 @@
 # Price monitor
 
-A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods.
+A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods. A 4-week view combines five indicators into a week-by-week prediction with a range, and shows how that prediction did on past prices.
 
 For research only. This is not financial advice.
 
@@ -8,6 +8,7 @@ For research only. This is not financial advice.
 
 - `index.html`: the page and its styles
 - `core.js`: the indicator and level maths
+- `forecast.js`: the 4-week prediction and its past test
 - `app.js`: price loading, the chart and the screen
 - `snapshot.json`: saved prices from 14 December 2026, used when the price sources cannot be reached
 - `manifest.webmanifest`, `price-monitor-icon.svg`, `price-monitor-32.png`, `price-monitor-180.png`, `price-monitor-192.png`, `price-monitor-512.png`: the app icon (green candlesticks) for bookmarks and the Home Screen
