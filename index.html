@@ -8,25 +8,25 @@
 <link rel="icon" href="price-monitor-32.png?v=2" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="price-monitor-180.png?v=2">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="description" content="A phone-sized price monitor for stocks, crypto tokens and gold. Pick an asset from a strip of price chips to see its price, a daily, weekly or monthly candlestick chart covering up to 10 years, to drag, pinch and tap, with moving averages, Bollinger Bands and RSI, a 4-week price range with its past test, and research levels for short, medium and long holding periods with DCA ladders. It is a technical analysis dashboard in a calm slate and cobalt style with light and dark themes. A research tool, not financial advice.">
+<meta name="description" content="A phone-sized price monitor for stocks, crypto tokens and gold. Pick an asset from a strip of price chips to see its price, a daily, weekly or monthly candlestick chart covering up to 10 years, to drag, pinch and tap, with moving averages, Bollinger Bands and RSI, a 4-week price range with its past test, confluence zones where averages, Fibonacci levels and swing points meet, and research levels for short, medium and long holding periods with DCA ladders. It is a technical analysis dashboard in a calm slate and cobalt style with light and dark themes. A research tool, not financial advice.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root {
   --bg: #f2f4f7; --card: #ffffff; --ink: #141a24; --muted: #5d6878; --line: #dfe3ea; --soft: #eef1f5;
-  --accent: #1f4fd6; --accent-soft: #e4ebfd; --up: #0a6b48; --up-soft: #e0f3ea; --down: #b72a27; --down-soft: #fbe6e4; --warn: #8a5200; --warn-soft: #fbf0db; --field: #7d8796;
+  --accent: #1f4fd6; --accent-soft: #e4ebfd; --up: #0a6b48; --up-soft: #e0f3ea; --down: #b72a27; --down-soft: #fbe6e4; --warn: #8a5200; --warn-soft: #fbf0db; --field: #7d8796; --zone: #97268f;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0d1117; --card: #161c26; --ink: #e7ebf2; --muted: #94a0b3; --line: #273142; --soft: #1c2431;
-    --accent: #7fa2ff; --accent-soft: #1b2847; --up: #3dc48f; --up-soft: #12302a; --down: #f0706a; --down-soft: #3a1c1e; --warn: #e0a94a; --warn-soft: #33290f; --field: #5f6b7e;
+    --accent: #7fa2ff; --accent-soft: #1b2847; --up: #3dc48f; --up-soft: #12302a; --down: #f0706a; --down-soft: #3a1c1e; --warn: #e0a94a; --warn-soft: #33290f; --field: #5f6b7e; --zone: #e28be0;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #0d1117; --card: #161c26; --ink: #e7ebf2; --muted: #94a0b3; --line: #273142; --soft: #1c2431;
-  --accent: #7fa2ff; --accent-soft: #1b2847; --up: #3dc48f; --up-soft: #12302a; --down: #f0706a; --down-soft: #3a1c1e; --warn: #e0a94a; --warn-soft: #33290f; --field: #5f6b7e;
+  --accent: #7fa2ff; --accent-soft: #1b2847; --up: #3dc48f; --up-soft: #12302a; --down: #f0706a; --down-soft: #3a1c1e; --warn: #e0a94a; --warn-soft: #33290f; --field: #5f6b7e; --zone: #e28be0;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -91,6 +91,9 @@ canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 374px) { #bar { grid-template-columns: 1fr 1fr; } #barMore { flex-direction: column; } #legend span:last-child { grid-column: 1 / -1; } }
 #toNewest { position: absolute; right: 54px; top: 211px; height: 20px; padding: 0 9px; border: 0; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; line-height: 20px; cursor: pointer; touch-action: manipulation; }
 #toNewest::after { content: ""; position: absolute; inset: -12px; } #toNewest[hidden] { display: none; }
+#zoneLine { margin: 8px 0 0; min-height: 54px; } #zoneLine:empty { display: none; } #zoneLine b { font-weight: 500; } #zoneLine .z { display: inline-block; white-space: nowrap; margin-right: 8px; }
+#zoneLine > i { display: inline-block; width: 10px; height: 8px; margin-right: 6px; background: var(--zone); opacity: 0.55; }
+.dots { color: var(--zone); font-size: 10px; letter-spacing: 1px; vertical-align: 1px; } .dots i { font-style: normal; opacity: 0.25; }
 #hzSeg { margin-bottom: 10px; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .tag { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--soft); color: var(--ink); }
@@ -98,18 +101,19 @@ canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .verdict { font-weight: 500; margin: 10px 0; }
 dl.rows { margin: 0 0 10px; border-top: 1px solid var(--line); }
 .row { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px; padding: 9px 0 9px 8px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; }
-.row.entry { border-left-color: var(--up); } .row.stop { border-left-color: var(--down); } .row.exit { border-left-color: var(--accent); }
+.row.entry { border-left-color: var(--up); } .row.stop { border-left-color: var(--down); } .row.exit { border-left-color: var(--accent); } .row.zone { border-left-color: var(--zone); }
 .row dt { color: var(--muted); font-size: 13px; }
 .row dd { margin: 0; min-width: 0; }
 .row dd b { font-weight: 600; font-size: 15px; }
 .row dd small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.4; margin-top: 2px; }
+.row dd .lv { display: block; font-size: 12.5px; line-height: 1.5; } .row dd .lv b { font-size: 12.5px; font-weight: 500; }
 .rows.tight .row { padding-top: 7px; padding-bottom: 7px; }
 .rung { display: inline-block; margin: 0 12px 2px 0; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .rung.wide { display: block; white-space: normal; margin-right: 0; } .rung i { font-style: normal; }
 .rung b { color: var(--ink); }
 .fan { display: block; width: 100%; height: auto; margin: 0 0 8px; } .fan text { font: 11px "IBM Plex Mono", ui-monospace, Menlo, monospace; fill: var(--muted); } .fan .main { fill: var(--ink); font-weight: 600; }
 .fan path { fill: none; stroke-width: 2; stroke-linejoin: round; } .fan .past { stroke: var(--ink); } .fan .edge { stroke: var(--accent); } .fan .band { fill: var(--accent); fill-opacity: 0.16; stroke: none; }
-.fan .now { stroke: var(--line); }
+.fan .now { stroke: var(--line); } .fan .zone { fill: var(--zone); fill-opacity: 0.3; }
 #plan h3 { margin-top: 14px; } #plan h3:first-child { margin-top: 0; } #plan details { margin-bottom: 10px; } #plan summary { font-weight: 600; cursor: pointer; padding: 10px 0; min-height: 44px; }
 .note { background: var(--soft); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; }
 .note.warn { background: var(--warn-soft); }
@@ -170,6 +174,7 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
       <canvas id="chart" role="img" tabindex="0" aria-label="Price chart"></canvas>
       <button type="button" id="toNewest" hidden>Newest ›</button>
     </div>
+    <p class="small" id="zoneLine" aria-live="polite"></p>
     <p class="small muted" id="chartNote" style="margin:6px 0 0"></p>
   </section>
 
@@ -191,6 +196,9 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
       <li><b>Trend first.</b> Short term reads the 20-day EMA against the 50-day EMA on daily bars. Medium term reads the 10-week EMA against the 40-week average. Long term reads the price against the 40-week average and its slope. An uptrend needs two closes above the slow average, the fast average above the slow one, and a rising slope.</li>
       <li><b>Where price sits.</b> RSI 14 and Bollinger Bands (20, 2) say whether price is stretched, pulling back or neutral inside that trend.</li>
       <li><b>Entry zone.</b> When the trend is not down, the zone is the nearest cluster of supports at or under the price: the moving averages, the 38.2%, 50% and 61.8% Fibonacci pullback levels of the latest swing, and earlier swing lows. Supports that sit close together count for more, but they all come from the same price history, so they are not independent confirmations. A mixed trend is marked watch only.</li>
+      <li><b>Confluence zones.</b> A zone is a price area where levels of at least two of these three kinds meet: moving averages (three for each holding period), Fibonacci levels (38.2%, 50% and 61.8% of the last rise and of the last fall, and 127.2% and 161.8% beyond them) and swing points (the last four highs, the last four lows and the running high or low). The rules are the same below and above the price: highest level &minus; lowest level &le; 0.5 ATR. Its strength is S = &Sigma; (2 &minus; 2<sup>1&minus;n</sup>) over the kinds present, where n is how many levels of that kind are in it, so 1, 1.5, 1.75 and so on: a second average adds less than a level of another kind. The strongest group is taken first and zones never overlap. Up to two on each side are shown, the strongest that start within 6 ATR of the last close. 4 weeks and Short use daily bars, Medium and Long use weekly bars.</li>
+      <li><b>Zones on past bars.</b> On the chart a zone starts at the bar at whose close it was known. Tap an earlier bar to see the zones known on that date and what the price did over the next 20 bars.</li>
+      <li><b>How zones did in the past.</b> Each time the price reached a zone, the test looked at whether it closed 1 ATR back before it closed 1 ATR through, within 10 bars, and compared that with random levels the same distance away in the same kind of trend. On 44,697 arrivals in 469 US stocks (2013 to 2018) it turned 45.4% of the time against 45.0%, on 1,119 arrivals in BTC, ETH, LINK and gold (2016 to 2026, closing prices only) 25.6% against 25.4%, and on 5,677 arrivals on weekly bars 46.2% against 47.3%. These gaps are within luck, and zones where all three kinds meet did not clearly do better.</li>
       <li><b>DCA levels.</b> Short and medium term split the entry into three buys across the zone (30%, 30%, 40%, the largest at the lowest price). Long term builds a ladder of up to four deeper supports. It works out a regular buy of 1.5 times normal when price is low against its own 40-week average and the long trend is not down, and 0.5 times when price is unusually far above that average.</li>
       <li><b>Invalidation.</b> One ATR (average true range) under the zone, or just under a nearby swing low, judged on the closing price. Long term has no hard stop, only a thesis check at the 40-week average.</li>
       <li><b>Exits.</b> The first exit is the nearest real resistance above: a swing high, the recent high or a Fibonacci extension. If the reward to that exit, counted from the first buy alone, is under 1.5 times the risk (short) or 2 times (medium), or there is no chart level above to aim at, the app says there is no setup instead of forcing one.</li>

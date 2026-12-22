@@ -663,7 +663,8 @@
     }
     const p = an[state.horizon];
     let h = '<h3>' + HNAME[state.horizon] + '</h3>';
-    if (state.horizon === 'weeks') { el.innerHTML = h + weeksHTML(a, p, hist); renderLiveNote(); return; }
+    const zones = zonesHTML(an, hist);
+    if (state.horizon === 'weeks') { el.innerHTML = h + weeksHTML(a, p, hist, zones); renderLiveNote(); return; }
     if (!p.ok) {
       el.innerHTML = h + '<p class="note">' + (p.flat ? 'The price has not moved in this history, so no levels can be worked out.' : 'Not enough price history for this holding period: ' + p.have + ' ' + p.tf + ' bars, and the method needs ' + p.need + '.') + '</p>';
       return;
@@ -675,7 +676,7 @@
     h += '<p class="caveat">Research only, not financial advice. These levels are calculated from past prices. They are reference zones, not predictions, and they are not certain. Prices can gap straight through them.</p>';
     h += '<p class="small muted">Worked out from ' + asOfText(p) + '. Levels stay fixed until the next bar closes.</p>';
     h += state.horizon === 'long' ? longHTML(a, p) : swingHTML(a, p);
-    h += '<p class="note" id="liveNote"></p>';
+    h += '<p class="note" id="liveNote"></p>' + zones;
     el.innerHTML = h;
     renderLiveNote();
   }
@@ -737,7 +738,7 @@
   const px4 = x => { const r = Core.roundSig(x, 4), a = Math.abs(r); return a < 1 ? r.toLocaleString('en-US', { maximumSignificantDigits: 4 }) : r.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: a >= 1000 ? 0 : a >= 100 ? 1 : 2 }); };
   const whole = x => Math.round(x * 100) + '%';
   const SHAPES = ['Rise, then rise', 'Rise, then fall', 'Fall, then rise', 'Fall, then fall'];
-  function weeksHTML(a, p, hist) {
+  function weeksHTML(a, p, hist, zones) {
     const saved = hist.saved ? '<div class="tags"><span class="tag mid">Saved copy, not live</span></div>' : '';
     const range = w => px4(w.lo) + ' to ' + px4(w.hi);
     if (!p.ok) {
@@ -745,9 +746,9 @@
       if (p.range) {
         h += '<p class="caveat">Research only, not financial advice. This 80% range comes from the usual size of its daily moves and it is not certain. The same kind of range held 80 to 84% of the time on 469 US stocks from 2014 to 2018.</p>';
         h += '<p class="small muted">From the close of ' + esc(dateStr(p.range.asOf)) + ', ' + fmt(p.range.close) + ', and ' + p.range.bars + ' daily bars.</p>';
-        h += '<dl class="rows">' + p.range.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)), '<b class="num">' + range(w) + '</b><small>' + pct(w.lo / p.range.close - 1) + ' to ' + pct(w.hi / p.range.close - 1) + '</small>')).join('') + '</dl>';
+        h += '<dl class="rows">' + p.range.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)), '<b class="num">' + range(w) + '</b><small>' + pct(w.lo / p.range.close - 1) + ' to ' + pct(w.hi / p.range.close - 1) + '.' + zonesInside(w, hist) + '</small>')).join('') + '</dl>';
       }
-      return h;
+      return h + zones;
     }
     const T = p.test, end = p.weeks[3], four = v => '<b class="num">' + v.map(whole).join(' / ') + '</b>';
     let h = saved;
@@ -756,9 +757,9 @@
     h += weeksChart(p, hist);
     h += '<p class="small muted">From the weekly close of ' + esc(dateStr(p.asOf)) + ', ' + fmt(p.close) + '. It changes once a week, when the next weekly bar closes.</p>';
     h += '<dl class="rows">' + p.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)),
-      '<b class="num">' + range(w) + '</b><small>' + pct(w.lo / p.close - 1) + ' to ' + pct(w.hi / p.close - 1) + '. Held ' + whole(T.inside[k]) + ' of past weeks</small>')).join('') + '</dl>';
+      '<b class="num">' + range(w) + '</b><small>' + pct(w.lo / p.close - 1) + ' to ' + pct(w.hi / p.close - 1) + '. Held ' + whole(T.inside[k]) + ' of past weeks.' + zonesInside(w, hist) + '</small>')).join('') + '</dl>';
     h += '<p class="small muted">The aim is 80%. ' + T.n + ' past weeks from ' + esc(dateStr(T.from)) + ' were each predicted with only the prices known then. Four-week windows overlap, so they are worth about ' + T.windows + ' separate tests.</p>';
-    h += '<p class="note" id="liveNote"></p>';
+    h += '<p class="note" id="liveNote"></p>' + zones;
     // direction, kept for research
     const two = f => pct(f(0) + f(1)) + ' / ' + pct(f(2) + f(3));
     h += '<details><summary>Direction, for research</summary><p class="small">' + (T.beats ? 'In past weeks this path did better than simple guesses. That can still be luck.' : 'In past weeks this path was no better than simple guesses, so do not lean on it.') + '</p>';
@@ -774,7 +775,7 @@
       row('Average drift', '<b class="num">' + two(() => p.drift) + '</b>') + '</dl></details>';
     return h;
   }
-  // The last 12 weekly closes and the 80% range of the next four.
+  // The last 12 weekly closes, the 80% range of the next four and the confluence zones that lie in it.
   function weeksChart(p, hist) {
     const past = hist.weekly.slice(-12).map(b => b.c), W = 336, H = 178, L = 4, R = 58, top = 12, bot = 26, n = past.length + 4;
     const all = past.concat(p.weeks.map(w => w.lo), p.weeks.map(w => w.hi)), min = Math.min.apply(null, all), max = Math.max.apply(null, all);
@@ -782,13 +783,63 @@
     const i0 = past.length - 1, line = q => q.map((d, i) => (i ? 'L' : 'M') + d[0] + ' ' + d[1]).join(''), end = p.weeks[3];
     const from = [X(i0), Y(p.close)], pts = f => p.weeks.map((w, k) => [X(i0 + k + 1), Y(f(w))]);
     const band = line([from].concat(pts(w => w.hi), pts(w => w.lo).reverse())) + 'Z';
+    const zones = zonesNow(hist).shown.filter(z => z.hi >= end.lo && z.lo <= end.hi).map(z => {
+      const y1 = Y(Math.min(z.hi, max)), y2 = Y(Math.max(z.lo, min)), h = Math.max(3, y2 - y1);
+      return '<rect class="zone" x="' + X(i0) + '" y="' + ((y1 + y2 - h) / 2).toFixed(1) + '" width="' + (X(i0 + 4) - X(i0)).toFixed(1) + '" height="' + h.toFixed(1) + '"/>';
+    }).join('');
     const label = (v, cls, y) => '<text class="' + cls + '" x="' + (W - R + 6) + '" y="' + (y + 4) + '">' + px4(v) + '</text>';
-    return '<svg class="fan" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Last 12 weekly closes, then the 80% range, ' + px4(end.lo) + ' to ' + px4(end.hi) + ' by ' + esc(day(end.end)) + '">' +
-      '<line class="now" x1="' + X(i0) + '" x2="' + X(i0) + '" y1="' + top + '" y2="' + (H - bot) + '"/><path class="band" d="' + band + '"/>' +
+    return '<svg class="fan" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Last 12 weekly closes, then the 80% range, ' + px4(end.lo) + ' to ' + px4(end.hi) + ' by ' + esc(day(end.end)) + (zones ? ', with the confluence zones in it' : '') + '">' +
+      '<line class="now" x1="' + X(i0) + '" x2="' + X(i0) + '" y1="' + top + '" y2="' + (H - bot) + '"/><path class="band" d="' + band + '"/>' + zones +
       '<path class="past" d="' + line(past.map((v, i) => [X(i), Y(v)])) + '"/><path class="edge" d="' + line([from].concat(pts(w => w.hi))) + line([from].concat(pts(w => w.lo))) + '"/>' +
       label(end.hi, 'main', Y(end.hi)) + label(end.lo, 'main', Y(end.lo)) +
       '<text class="soft" x="' + L + '" y="' + (H - 8) + '">' + esc(day(p.asOf - 77 * DAY)) + '</text><text class="soft" text-anchor="middle" x="' + X(i0) + '" y="' + (H - 8) + '">' + esc(day(p.asOf)) + '</text>' +
       '<text class="soft" text-anchor="end" x="' + (W - R + 6) + '" y="' + (H - 8) + '">' + esc(day(end.end)) + '</text></svg>';
+  }
+
+  // ---------- render: confluence zones (rules and maths in core.js) ----------
+  const zoneBars = hist => hist[Core.CFG[Core.CONFLUENCE.plan[state.horizon]].tf];
+  let zoneMemo = {};
+  // Zones as they were known at the close of bar i. Bars looked at before are kept.
+  function zonesAt(bars, i) {
+    if (zoneMemo.bars !== bars || zoneMemo.hz !== state.horizon) zoneMemo = { bars, hz: state.horizon, S: Core.confluenceSeries(bars, state.horizon), at: {} };
+    return zoneMemo.at[i] || (zoneMemo.at[i] = Core.confluence(bars, state.horizon, i, zoneMemo.S));
+  }
+  const zonesNow = hist => { const b = zoneBars(hist); return zonesAt(b, b.length - 1); };
+  const KINDS = 3;
+  const zoneRange = z => (px4(z.lo) === px4(z.hi) ? px4(z.lo) : px4(z.lo) + ' to ' + px4(z.hi));
+  const zoneDots = z => '<span class="dots" role="img" aria-label="' + z.kinds + ' of ' + KINDS + ' kinds">' + '●'.repeat(z.kinds) + '<i>' + '●'.repeat(KINDS - z.kinds) + '</i></span>';
+  const zonePart = x => esc(x.label) + (x.t ? ' of ' + esc(dateStr(x.t)) : '');
+  // Share of arrivals where price turned back by 1 ATR before it went 1 ATR through: at zones, and at random levels the same distance away.
+  const ZONE_TEST = {
+    short: 'On 469 US stocks, price turned at 45% of these zones and at 45% of random levels the same distance away. On BTC, ETH, LINK and gold it was 26% and 25%.',
+    medium: 'On weekly bars of 469 US stocks, coins and gold, price turned at 46% of these zones and at 47% of random levels the same distance away.',
+    long: 'On weekly bars of 469 US stocks, price turned at 47% of these zones and at 48% of random levels the same distance away.'
+  };
+  function zoneWeek(z, an) {
+    const w = an.weeks && (an.weeks.ok ? an.weeks : an.weeks.range);
+    if (!w) return '';
+    const k = w.weeks.findIndex(q => z.lo >= q.lo && z.hi <= q.hi), end = w.weeks[3];
+    return k === 0 ? ' Inside all four weekly 80% ranges.' : k > 0 ? ' Inside the 80% range from week ' + (k + 1) + '.' : z.hi >= end.lo && z.lo <= end.hi ? ' On the edge of the 4-week range.' : ' Outside the 4-week range.';
+  }
+  function zonesInside(w, hist) {
+    const n = zonesNow(hist).shown.filter(z => z.lo >= w.lo && z.hi <= w.hi).length;
+    return n ? ' ' + n + ' confluence zone' + (n > 1 ? 's' : '') + ' inside.' : '';
+  }
+  function zonesHTML(an, hist) {
+    const q = zonesNow(hist), tf = q.tf === 'daily' ? 'daily' : 'weekly';
+    let h = '<h3>Confluence zones</h3>';
+    if (!q.ok) return h + '<p class="small muted">These need ' + q.need + ' finished ' + tf + ' bars, and there are ' + q.have + '.</p>';
+    h += '<p class="small muted">Where at least two of three kinds of level meet: moving averages, Fibonacci levels and swing highs or lows. Worked out from ' + asOfText(q) + '.</p><dl class="rows">';
+    const far = 'None within ' + Core.CONFLUENCE.reach + ' ATR (' + pct(Core.CONFLUENCE.reach * q.atr / q.close, 0).replace('+', '') + ') of the last close.';
+    [['above', 'Above'], ['here', 'At the price'], ['below', 'Below']].forEach(s => {
+      const list = q.shown.filter(z => z.side === s[0]);
+      if (!list.length && s[0] !== 'here') h += row(s[1], '<small>' + far + '</small>');
+      list.forEach(z => {
+        h += row(s[1] + '<br>' + zoneDots(z), '<b class="num">' + zoneRange(z) + '</b><small>' + z.kinds + ' of ' + KINDS + ' kinds, strength ' + +z.score.toFixed(2) + (z.side === 'here' ? '' : ', starts ' + pct(z.near / q.close - 1) + ' from the last close') + '.' + zoneWeek(z, an) + '</small>' +
+          z.parts.map(x => '<span class="lv"><b class="num">' + px4(x.p) + '</b> ' + zonePart(x) + '</span>').join(''), 'zone');
+      });
+    });
+    return h + '</dl><p class="note">Reference areas, not signals. ' + ZONE_TEST[Core.CONFLUENCE.plan[state.horizon]] + '</p>';
   }
 
   function renderLiveNote() {
@@ -803,12 +854,12 @@
       return;
     }
     if (!p || !p.ok || !lv || state.horizon === 'long' || !p.zone) { el.hidden = true; return; }
-    const x = lv.price;
+    const x = lv.price, name = p.counter ? 'the bounce zone' : 'the entry zone';
     let t;
     if (x < p.stop.p) t = 'is below the invalidation level';
-    else if (x < p.zone.lo) t = 'is below the zone, ' + pct(x / p.zone.lo - 1) + ' from its lower edge';
-    else if (x <= p.zone.hi) t = 'is inside the zone';
-    else t = 'is ' + pct(x / p.zone.hi - 1).replace('+', '') + ' above the zone';
+    else if (x < p.zone.lo) t = 'is below ' + name + ', ' + pct(x / p.zone.lo - 1) + ' from its lower edge';
+    else if (x <= p.zone.hi) t = 'is inside ' + name;
+    else t = 'is ' + pct(x / p.zone.hi - 1).replace('+', '') + ' above ' + name;
     el.hidden = false;
     el.textContent = (lv.saved ? 'The saved price ' : 'The live price ') + fmt(x) + ' ' + t + '.';
   }
@@ -848,22 +899,25 @@
   // ---------- chart ----------
   // max: the most bars the chart opens with. A phone opens with fewer, so that every bar is a candle wide enough to tap.
   const TF = { daily: { max: 120 }, weekly: { max: 120 }, monthly: { max: 60 } };
-  // Empty places kept to the right of the newest bar. X(i) in paint() already works for them (the first is i = bars.length),
-  // so anything dated after the newest bar can be drawn there once these are above 0.
-  const AHEAD = { daily: 0, weekly: 0, monthly: 0 };
+  // Room kept to the right of the newest bar, in pixels, for the confluence zones known at its close.
+  const STRIP = 46;
+  // How many bars after a tapped past bar its zones are drawn over.
+  const ZONE_BARS = 20;
   const CHART_H = 300, PAD_L = 6, PAD_R = 54, PRICE_Y = 14, PRICE_H = 196, RSI_Y = 232, RSI_H = 46, MIN_BARS = 20;
   // What the chart is showing. right: the place just after the last visible bar, counted in bars from the oldest one, so
   // right = bars.length is the newest bar at the edge. pick: the time of the tapped bar. zoom: bars across, once pinched.
-  const view = { id: null, tf: null, bars: null, S: null, W: 0, n: 0, right: 0, pick: null, zoom: {}, skin: null };
+  // ahead: the room to the right of the newest bar, counted in bars. now: the zones at the newest bar, seen: at the tapped one.
+  const view = { id: null, tf: null, bars: null, S: null, W: 0, n: 0, right: 0, pick: null, zoom: {}, skin: null, ahead: 0, now: null, seen: null, zone: null, hits: [] };
   const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
   const plotW = () => Math.max(40, view.W - PAD_L - PAD_R);
   const slotW = () => plotW() / view.n;
-  const homeRight = () => view.bars.length + AHEAD[view.tf];
+  const homeRight = () => view.bars.length + view.ahead;
   function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
   function clampView() {
-    const most = homeRight();
-    view.n = clamp(view.zoom[view.tf] || Math.min(TF[view.tf].max + AHEAD[view.tf], Math.round(plotW() / 4)), Math.min(MIN_BARS, most), most);
-    view.right = clamp(view.right, view.n, most);
+    const share = view.now && view.now.shown.length ? STRIP / plotW() : 0, most = view.bars.length / (1 - share);
+    view.n = clamp(view.zoom[view.tf] || Math.min(TF[view.tf].max, Math.round(plotW() / 4)), Math.min(MIN_BARS, most), most);
+    view.ahead = view.n * share;
+    view.right = clamp(view.right, view.n, homeRight());
   }
   // Index of the last bar at or before a time, or -1.
   function barAt(bars, t) {
@@ -876,9 +930,10 @@
   // on to the dates in view instead of the bar numbers.
   function syncView(id, tf, bars) {
     if (view.id !== id || view.tf !== tf || !view.bars) { stopGlide(); view.pick = null; view.right = Infinity; }
+    else if (view.right >= homeRight() - 0.01) view.right = Infinity;
     else if (view.bars !== bars) {
-      if (view.right >= homeRight() - 0.01) view.right = Infinity;
-      else { const k = clamp(Math.floor(view.right) - 1, 0, view.bars.length - 1); view.right += barAt(bars, view.bars[k].t) - k; }
+      const k = clamp(Math.floor(view.right) - 1, 0, view.bars.length - 1);
+      view.right += barAt(bars, view.bars[k].t) - k;
     }
     view.id = id; view.tf = tf; view.bars = bars;
     if (pickIndex() < 0) view.pick = null;
@@ -892,7 +947,7 @@
     view.W = cv.parentElement.clientWidth;
     const dpr = window.devicePixelRatio || 1, w = Math.round(view.W * dpr), h = Math.round(CHART_H * dpr);
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; cv.style.height = CHART_H + 'px'; }
-    view.skin = { cardBg: cssVar('--card'), ink: cssVar('--ink'), muted: cssVar('--muted'), line: cssVar('--line'), up: cssVar('--up'), dn: cssVar('--down'), accent: cssVar('--accent'), warn: cssVar('--warn') };
+    view.skin = { cardBg: cssVar('--card'), ink: cssVar('--ink'), muted: cssVar('--muted'), line: cssVar('--line'), up: cssVar('--up'), dn: cssVar('--down'), accent: cssVar('--accent'), warn: cssVar('--warn'), zone: cssVar('--zone') };
     const hist = a && state.hist[a.id], an = a && state.an[a.id];
     const tf = TF[state.tf] ? state.tf : 'daily', bars = (hist && hist[tf]) || [];
     const say = !hist || !an ? (a && state.histErr[a.id] ? 'No chart: price history is unavailable.' : 'Loading chart…')
@@ -908,10 +963,13 @@
       return;
     }
     const daily = tf === 'daily', S = an.series[tf], sk = view.skin;
+    const fits = t => (t === 'daily') === daily; // weekly levels also show on the monthly chart
+    view.zoneBars = fits(Core.CFG[Core.CONFLUENCE.plan[state.horizon]].tf) ? zoneBars(hist) : null;
+    view.now = view.zoneBars ? zonesNow(hist) : null;
     syncView(a.id, tf, bars);
     const plan = an[state.horizon];
     view.asset = a; view.S = S;
-    view.plan = plan && plan.ok && ((plan.tf === 'daily') === daily) ? plan : null; // weekly levels also show on the monthly chart
+    view.plan = plan && plan.ok && fits(plan.tf) ? plan : null;
     view.overlays = (daily ? [['ema20', sk.accent, 'EMA 20'], ['ema50', sk.warn, 'EMA 50'], ['sma200', sk.muted, 'SMA 200']]
       : tf === 'weekly' ? [['ema10', sk.accent, 'EMA 10'], ['sma40', sk.warn, 'SMA 40'], ['sma200', sk.muted, 'SMA 200']]
       : [['sma10', sk.accent, 'SMA 10'], ['sma20', sk.warn, 'SMA 20']]).filter(o => S[o[0]] && S[o[0]].some(v => v != null));
@@ -933,7 +991,7 @@
   function paint() {
     const bars = view.bars, S = view.S, plan = view.plan;
     if (!bars) return;
-    const { cardBg, ink, muted, line, up, dn, accent, warn } = view.skin;
+    const { cardBg, ink, muted, line, up, dn, accent, warn, zone } = view.skin;
     const cv = $('#chart'), g = cv.getContext('2d'), dpr = window.devicePixelRatio || 1, W = view.W, R = W - PAD_R;
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, CHART_H);
     g.font = '11px "IBM Plex Mono", ui-monospace, monospace'; g.lineWidth = 1;
@@ -956,6 +1014,8 @@
       levels.targets.forEach(t => marks.push(t.p));
     } else if (levels && levels.dca) { levels.dca.slice(0, 2).forEach(d => marks.push(d.p)); levels.targets.slice(0, 1).forEach(t => marks.push(t.p)); }
     marks.forEach(m => { if (m > hi && m < hi * 1.35) hi = m; if (m < lo && m > lo * 0.65) lo = m; });
+    // zones may stretch the scale a little, so the bars stay easy to read
+    if (view.now && i1 === last) { const room = (hi - lo) * 0.15, top = hi + room, low = lo - room; view.now.shown.forEach(z => { if (z.hi <= top) hi = Math.max(hi, z.hi); if (z.lo >= low) lo = Math.min(lo, z.lo); }); }
     const padY = (hi - lo) * 0.05 || hi * 0.01 || 1; lo -= padY; hi += padY;
     if (lo <= 0) lo = barLo * 0.6;
     const Y = v => PRICE_Y + (hi - v) / (hi - lo) * PRICE_H;
@@ -1001,6 +1061,25 @@
       levels.dca.forEach((d, k) => hl(d.p, up, 'DCA ' + (k + 1)));
       levels.targets.forEach((t, k) => hl(t.p, accent, 'Level above ' + (k + 1)));
     }
+    // confluence zones start at the bar at whose close they were known: the tapped bar, or else the newest one
+    view.hits = [];
+    const zones = view.seen || view.now, from = view.seen ? pi : last, x0 = X(from) + slot / 2;
+    if (zones && x0 < R) {
+      const x1 = view.seen ? Math.min(R, x0 + Math.max(STRIP, ZONE_BARS * slot)) : R, end = view.seen ? 0 : 1;
+      zones.shown.forEach(z => {
+        const off = z.lo > hi ? -1 : z.hi < lo ? 1 : 0, yt = Y(Math.min(z.hi, hi)), yb = Y(Math.max(z.lo, lo)), h = Math.max(5, yb - yt), y = off ? (off < 0 ? PRICE_Y : PRICE_Y + PRICE_H) : clamp((yt + yb) / 2, PRICE_Y + h / 2, PRICE_Y + PRICE_H - h / 2), on = z === view.zone;
+        g.fillStyle = g.strokeStyle = zone;
+        if (off) { // beyond the scale: an arrow at the edge
+          if (!end || x1 - x0 < STRIP / 2) return;
+          const x = (x0 + x1) / 2; g.beginPath(); g.moveTo(x - 6, y - off * 8); g.lineTo(x + 6, y - off * 8); g.lineTo(x, y - off); g.closePath(); g.fill();
+        } else {
+          g.globalAlpha = on ? 0.5 : 0.24; g.fillRect(x0, y - h / 2, x1 - x0, h); g.globalAlpha = 1;
+          g.beginPath(); g.moveTo(x0 + 0.5, y - h / 2); g.lineTo(x0 + 0.5, y + h / 2); g.stroke();
+          if (on) g.strokeRect(x0 + 0.5, y - h / 2 - 0.5, x1 - x0 - 1, h + 1);
+        }
+        if (end) view.hits.push({ z, off, x: x0, y1: y - h / 2, y2: y + h / 2 });
+      });
+    }
     // candles, or a closing line over each bar's range when the bars are too many to tell apart
     const dense = slot < 2.5, bw = Math.max(1, Math.min(14, slot * 0.62));
     if (dense) {
@@ -1023,6 +1102,8 @@
     view.overlays.forEach(o => { g.strokeStyle = o[1]; if (trace(S[o[0]], Y)) g.stroke(); });
     g.lineWidth = 1;
     g.restore();
+    // one dot for each kind of level that meets in a zone
+    g.fillStyle = zone; view.hits.forEach(q => { if (q.off || R - q.x < STRIP / 2) return; for (let k = 0; k < q.z.kinds; k++) { g.beginPath(); g.arc((q.x + R) / 2 + (k - (q.z.kinds - 1) / 2) * 8, (q.y1 + q.y2) / 2, 2.4, 0, 7); g.fill(); } });
     // highest and lowest price in view
     g.fillStyle = ink; g.strokeStyle = ink; g.textBaseline = 'middle';
     [[hiI, barHi, -1], [loI, barLo, 1]].forEach(m => {
@@ -1079,7 +1160,7 @@
     const el = $('#bar'), leg = $('#legend');
     if (!el || !leg) return;
     const put = (e, h) => { if (e.dataset.h !== h) { e.dataset.h = h; e.innerHTML = h; } }; // only touch the page when something changed
-    if (!view.bars) { [el, leg, $('#barDate'), $('#barMore')].forEach(e => put(e, '')); $('#barBtns').hidden = $('#toNewest').hidden = true; return; }
+    if (!view.bars) { [el, leg, $('#barDate'), $('#barMore'), $('#zoneLine')].forEach(e => put(e, '')); $('#barBtns').hidden = $('#toNewest').hidden = true; return; }
     const pi = pickIndex(), i = pi < 0 ? view.bars.length - 1 : pi, b = view.bars[i], p = view.bars[i - 1], tf = view.tf, a = view.asset, S = view.S;
     const when = tf === 'monthly' ? new Date(b.t).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
       : tf === 'weekly' ? 'Week of ' + dateStr(b.t) : new Date(b.t).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' }) + ' ' + dateStr(b.t);
@@ -1091,6 +1172,13 @@
       (b.v > 0 ? '<span>Vol <b class="num">' + bigNum(b.v) + '</b>' + (a.kind === 'crypto' ? ' ' + esc(a.sym) : a.kind === 'gold' ? ' PAXG' : '') + '</span>' : ''));
     put(leg, view.overlays.map(o => '<span><i style="background:' + esc(o[1]) + '"></i>' + o[2] + ' <b class="num">' + (S[o[0]][i] == null ? '–' : short(S[o[0]][i])) + '</b></span>').join('') +
       (S.bb.up.some(v => v != null) ? '<span><i class="band"></i>Bands <b class="num">' + (S.bb.up[i] == null ? '–' : short(S.bb.lo[i]) + ' to ' + short(S.bb.up[i])) + '</b></span>' : ''));
+    // zones of the tapped bar, worked out from the bars that had closed by then
+    const zi = !view.zoneBars || pi < 0 ? -1 : tf === 'monthly' ? barAt(view.zoneBars, Core.monthStart(b.t + 32 * DAY) - 7 * DAY) : pi;
+    view.seen = view.zoneBars && pi >= 0 && pi < view.bars.length - 1 ? zonesAt(view.zoneBars, zi) : null;
+    if (view.seen || !view.now || !view.now.shown.includes(view.zone)) view.zone = null;
+    const q = view.seen || view.now;
+    put($('#zoneLine'), !q ? '' : '<i></i>' + (view.zone ? '<b class="num">' + zoneRange(view.zone) + '</b> ' + zoneDots(view.zone) + ' ' + view.zone.parts.map(x => zonePart(x) + ' <span class="num">' + px4(x.p) + '</span>').join(', ') + '.'
+      : (view.seen ? 'Zones known on this date' : 'Confluence zones now') + ': ' + (!q.ok ? 'too few bars for them.' : q.shown.length ? q.shown.map(z => '<span class="z"><b class="num">' + zoneRange(z) + '</b> ' + zoneDots(z) + '</span>').join(' ') + (view.seen ? '' : ' Tap one on the right of the chart for its levels.') : 'none near the price.')));
     $('#barBtns').hidden = pi < 0;
     $('#barPrev').disabled = i <= 0; $('#barNext').disabled = i >= view.bars.length - 1;
   }
@@ -1101,6 +1189,14 @@
     const k = pickIndex();
     if (follow && k >= 0) { stopGlide(); view.right = clamp(view.right, k + 1, k + view.n); clampView(); }
     renderBar(); repaint();
+  }
+  // A tap on a zone beside the newest bar shows its levels, and a second tap puts them away.
+  function tapZone(x, y) {
+    const near = view.seen ? [] : view.hits.filter(q => x >= q.x - 2).map(q => ({ z: q.z, d: Math.max(0, q.y1 - y, y - q.y2) })).filter(q => q.d <= 22).sort((a, b) => a.d - b.d);
+    if (!near.length) return false;
+    view.zone = near[0].z === view.zone ? null : near[0].z;
+    renderBar(); repaint();
+    return true;
   }
   function goNewest() { stopGlide(); view.pick = null; view.right = Infinity; if (view.bars) { clampView(); renderBar(); repaint(); settle(); } }
   // Once the chart stops moving, say what it shows for screen readers.
@@ -1163,7 +1259,10 @@
     };
     const end = () => {
       clearTimeout(m.hold);
-      if (m.mode === 'wait' && !m.stopped) { const i = barUnder(m.x0 - cv.getBoundingClientRect().left); pickBar(view.bars[i].t === view.pick ? null : i); }
+      if (m.mode === 'wait' && !m.stopped) {
+        const box = cv.getBoundingClientRect(), x = m.x0 - box.left;
+        if (!tapZone(x, m.y0 - box.top)) { const i = barUnder(x); pickBar(view.bars[i].t === view.pick ? null : i); }
+      }
       if (m.stopped && m.mode === 'wait') settle(); // a touch that only stopped the glide
       if (m.mode === 'pan') {
         const a = m.track[0], b = m.track[m.track.length - 1], v = a && b[0] > a[0] && performance.now() - b[0] < 60 ? (b[1] - a[1]) / (b[0] - a[0]) : 0;

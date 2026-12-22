@@ -426,12 +426,13 @@
   // Long horizon: weekly bars, no hard stop, a deep ladder and a time-based DCA multiplier.
   function longPlan(bars, kind) {
     const n = bars.length;
-    if (n < 104) return { ok: false, have: n, need: 104, tf: 'weekly' };
+    const cfg = CFG.long;
+    if (n < cfg.minBars) return { ok: false, have: n, need: cfg.minBars, tf: cfg.tf };
     const c = bars.map(b => b.c);
     const s40 = sma(c, 40), s100 = n >= 130 ? sma(c, 100) : null, s200 = n >= 260 ? sma(c, 200) : null;
     const A = atr(bars, 14), R = rsi(c, 14), B = bollinger(c, 20, 2);
     const i = n - 1, close = c[i], a = A[i];
-    if (!(a > 0) || !(close > 0)) return { ok: false, flat: true, have: n, need: 104, tf: 'weekly' };
+    if (!(a > 0) || !(close > 0)) return { ok: false, flat: true, have: n, need: cfg.minBars, tf: cfg.tf };
     const slope = (s40[i] - s40[i - 13]) / s40[i - 13];
     const above2 = c[i] > s40[i] && c[i - 1] > s40[i - 1];
     const below2 = c[i] < s40[i] && c[i - 1] < s40[i - 1];
@@ -439,7 +440,7 @@
     if (above2 && slope > 0) trend = 'up'; else if (below2 && slope < 0) trend = 'down';
     let nHigh = -Infinity, nLow = Infinity;
     for (const b of bars) { if (b.h > nHigh) nHigh = b.h; if (b.l < nLow) nLow = b.l; }
-    const zz = zigzag(bars, A, 6, { log: true, breaks: true });
+    const zz = zigzag(bars, A, cfg.zz, cfg.zzOpt);
     const L = legs(zz);
     const allLows = zz.pivots.filter(p => p.type === 'L');
     const pivLows = allLows.slice(-2);
@@ -548,8 +549,84 @@
     medium: {
       key: 'medium', tf: 'weekly', minBars: 60, slopeBars: 10, zz: 4, cap: 8, minRR: 2, swingBars: 52,
       fast: c => ema(c, 10), slow: c => sma(c, 40), fastName: '10-week EMA', slowName: '40-week average'
-    }
+    },
+    long: { key: 'long', tf: 'weekly', minBars: 104, zz: 6, zzOpt: { log: true, breaks: true } }
   };
+
+  // ---------- confluence zones ----------
+  // Price areas where levels of different kinds meet. The same rules hold below and above the price and for every holding
+  // period, and every setting is here.
+  const CONFLUENCE = {
+    width: 0.5,                 // highest minus lowest level of a zone, at most, in ATR
+    minKinds: 2,                // how many of the three kinds must meet: averages, Fibonacci levels, swing points
+    repeat: 0.5,                // a further level of the same kind adds this share of what the one before it added
+    reach: 6,                   // how far from the close a zone may start, in ATR
+    perSide: 2,                 // the most zones shown on each side of the price
+    swings: 4,                  // latest confirmed swing highs, and as many swing lows
+    fib: [0.382, 0.5, 0.618],   // shares of the last rise and of the last fall
+    ext: [1.272, 1.618],        // the same two moves carried on past their end
+    averages: {
+      short: [['20-day EMA', ema, 20], ['50-day EMA', ema, 50], ['200-day average', sma, 200]],
+      medium: [['10-week EMA', ema, 10], ['40-week average', sma, 40], ['100-week average', sma, 100]],
+      long: [['40-week average', sma, 40], ['100-week average', sma, 100], ['200-week average', sma, 200]]
+    },
+    plan: { weeks: 'short', short: 'short', medium: 'medium', long: 'long' } // which bars and swings each view reads
+  };
+
+  // The parts that do not depend on the bar looked at, so past bars can be read quickly.
+  function confluenceSeries(bars, horizon) {
+    const key = CONFLUENCE.plan[horizon], c = bars.map(b => b.c);
+    return { key, cfg: CFG[key], atr: atr(bars, 14), averages: CONFLUENCE.averages[key].map(a => ({ label: a[0], v: a[1](c, a[2]) })) };
+  }
+  // Every level known at the close of bar i.
+  function confluenceLevels(bars, i, S) {
+    const zz = zigzag(bars.slice(0, i + 1), S.atr, S.cfg.zz, S.cfg.zzOpt), L = legs(zz), out = [];
+    const add = (kind, p, label, t) => { if (p != null && isFinite(p) && p > 0) out.push({ kind, p, label, t }); };
+    S.averages.forEach(a => add('average', a.v[i], a.label));
+    const all = CONFLUENCE.fib.concat(CONFLUENCE.ext), name = r => 'Fib ' + (100 * r).toFixed(1).replace('.0', '') + '% of the last ';
+    if (L.up) { const d = L.up.hi - L.up.lo; all.forEach(r => add('fib', r < 1 ? L.up.hi - r * d : L.up.lo + r * d, name(r) + 'rise')); }
+    if (L.down) { const d = L.down.hi - L.down.lo; all.forEach(r => add('fib', r < 1 ? L.down.lo + r * d : L.down.hi - r * d, name(r) + 'fall')); }
+    ['H', 'L'].forEach(type => zz.pivots.filter(p => p.type === type).slice(-CONFLUENCE.swings).forEach(p => add('swing', p.p, type === 'H' ? 'Swing high' : 'Swing low', bars[p.i].t)));
+    if (zz.run) add('swing', zz.run.p, zz.run.type === 'H' ? 'Recent high' : 'Recent low', bars[zz.run.i].t);
+    return out;
+  }
+  // Strength: each kind gives 1 for its first level, then repeat, repeat^2, ... for the others.
+  function confluenceScore(parts) {
+    const n = {};
+    let s = 0;
+    parts.forEach(x => { n[x.kind] = (n[x.kind] || 0) + 1; s += Math.pow(CONFLUENCE.repeat, n[x.kind] - 1); });
+    return { score: s, kinds: Object.keys(n).length };
+  }
+  // Zones at the close of bar i (the newest one when left out), from bars up to and including it.
+  // Takes the strongest group of levels that fits the width, puts it aside and looks again, so zones never overlap.
+  function confluence(bars, horizon, i, S) {
+    if (i == null) i = bars.length - 1;
+    S = S || confluenceSeries(bars, horizon);
+    const need = S.cfg.minBars, res = { ok: false, tf: S.cfg.tf, have: i + 1, need, zones: [], shown: [] };
+    if (i + 1 < need || !(S.atr[i] > 0) || !(bars[i].c > 0)) return res;
+    const a = S.atr[i], close = bars[i].c, max = CONFLUENCE.width * a, away = (lo, hi) => Math.max(0, lo - close, close - hi);
+    const find = lv => { // lv sorted by price
+      let best = null;
+      for (let j = 0; j < lv.length; j++) for (let k = j + 1; k < lv.length && lv[k].p - lv[j].p <= max; k++) {
+        const q = confluenceScore(lv.slice(j, k + 1));
+        if (q.kinds < CONFLUENCE.minKinds) continue;
+        const w = lv[k].p - lv[j].p, d = away(lv[j].p, lv[k].p);
+        const by = best && (q.score - best.score || best.w - w || best.d - d);
+        if (!best || by > 1e-9) best = { j, k, w, d, score: q.score, kinds: q.kinds };
+      }
+      if (!best) return;
+      const parts = lv.slice(best.j, best.k + 1), lo = parts[0].p, hi = parts[parts.length - 1].p, side = hi < close ? 'below' : lo > close ? 'above' : 'here';
+      res.zones.push({ lo, hi, side, near: side === 'below' ? hi : side === 'above' ? lo : close, dist: best.d / a, score: best.score, kinds: best.kinds, parts: parts.reverse() });
+      find(lv.slice(0, best.j)); find(lv.slice(best.k + 1));
+    };
+    find(confluenceLevels(bars, i, S).sort((x, y) => x.p - y.p));
+    res.zones.sort((x, y) => y.hi - x.hi);
+    const pick = side => res.zones.filter(z => z.side === side && z.dist <= CONFLUENCE.reach).sort((x, y) => y.score - x.score || x.dist - y.dist).slice(0, side === 'here' ? 1 : CONFLUENCE.perSide);
+    const keep = pick('above').concat(pick('here'), pick('below'));
+    res.shown = res.zones.filter(z => keep.includes(z));
+    res.ok = true; res.asOf = bars[i].t; res.close = close; res.atr = a;
+    return res;
+  }
 
   function last(a) { return a[a.length - 1]; }
 
@@ -607,5 +684,5 @@
     return Math.round(x * f) / f;
   }
 
-  return { sma, ema, rsi, bollinger, atr, macd, weekStart, weeklyFromDaily, monthStart, monthlyFromDaily, zigzag, legs, fibLevels, swingPlan, longPlan, analyze, roundSig, percentileRank, CFG };
+  return { sma, ema, rsi, bollinger, atr, macd, weekStart, weeklyFromDaily, monthStart, monthlyFromDaily, zigzag, legs, fibLevels, swingPlan, longPlan, analyze, roundSig, percentileRank, CFG, CONFLUENCE, confluenceSeries, confluenceLevels, confluence };
 });
