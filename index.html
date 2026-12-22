@@ -107,12 +107,13 @@ dl.rows { margin: 0 0 10px; border-top: 1px solid var(--line); }
 .row dd b { font-weight: 600; font-size: 15px; }
 .row dd small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.4; margin-top: 2px; }
 .row dd .lv { display: block; font-size: 12.5px; line-height: 1.5; } .row dd .lv b { font-size: 12.5px; font-weight: 500; }
+.row dd small.miss { color: var(--warn); font-weight: 600; }
 .rows.tight .row { padding-top: 7px; padding-bottom: 7px; }
 .rung { display: inline-block; margin: 0 12px 2px 0; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .rung.wide { display: block; white-space: normal; margin-right: 0; } .rung i { font-style: normal; }
 .rung b { color: var(--ink); }
 .fan { display: block; width: 100%; height: auto; margin: 0 0 8px; } .fan text { font: 11px "IBM Plex Mono", ui-monospace, Menlo, monospace; fill: var(--muted); } .fan .main { fill: var(--ink); font-weight: 600; }
-.fan path { fill: none; stroke-width: 2; stroke-linejoin: round; } .fan .past { stroke: var(--ink); } .fan .edge { stroke: var(--accent); } .fan .band { fill: var(--accent); fill-opacity: 0.16; stroke: none; }
+.fan path { fill: none; stroke-width: 2; stroke-linejoin: round; } .fan .past { stroke: var(--ink); } .fan .edge { stroke: var(--accent); } .fan .wide { stroke-width: 1.5; stroke-dasharray: 4 4; } .fan .band { fill: var(--accent); fill-opacity: 0.1; stroke: none; } .fan .near { fill-opacity: 0.22; }
 .fan .now { stroke: var(--line); } .fan .zone { fill: var(--zone); fill-opacity: 0.3; }
 #plan h3 { margin-top: 14px; } #plan h3:first-child { margin-top: 0; } #plan details { margin-bottom: 10px; } #plan summary { font-weight: 600; cursor: pointer; padding: 10px 0; min-height: 44px; }
 .note { background: var(--soft); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; }
@@ -203,11 +204,12 @@ footer { font-size: 12px; color: var(--muted); padding: 6px 2px; }
       <li><b>Invalidation.</b> One ATR (average true range) under the zone, or just under a nearby swing low, judged on the closing price. Long term has no hard stop, only a thesis check at the 40-week average.</li>
       <li><b>Exits.</b> The first exit is the nearest real resistance above: a swing high, the recent high or a Fibonacci extension. If the reward to that exit, counted from the first buy alone, is under 1.5 times the risk (short) or 2 times (medium), or there is no chart level above to aim at, the app says there is no setup instead of forcing one.</li>
       <li><b>4-week direction, for research.</b> Five weekly indicators are combined: trend (10-week EMA against the 40-week average), MACD histogram, RSI, the place inside the Bollinger Bands, and the distance to the nearest support against the nearest resistance (moving averages, Fibonacci levels, swing highs and lows). Each is turned into a score z, its distance from its own average in standard deviations. For each week k from 1 to 4, the expected log move is v &times; (d + &Sigma; b<sub>jk</sub> z<sub>j</sub>), where v is the weekly ATR as a share of price, d the average past move, and b comes from a ridge regression on past weeks: b = (Z&#7488;Z + 250 I)<sup>&minus;1</sup> Z&#7488;y. Every week has its own b, so the path can turn.</li>
-      <li><b>4-week price range.</b> The 80% range for week k is the last close &times; exp(&plusmn;1.28 s &radic;k), where s is the standard deviation of the last 52 weekly moves. The test goes back week by week, predicts with only the prices known then, and counts how often the price stayed inside. An asset with under 3 years of history gets s from its last 250 daily moves instead.</li>
+      <li><b>4-week &plusmn;5% range.</b> The last close &times; 0.95 to the last close &times; 1.05, the same for all four weeks. It is a fixed width, not a measured one, so the number to read is how often it held: the share of past weeks in which the price 1, 2, 3 or 4 weeks later was within 5% of where it started. An asset with under 3 years of history shows the share of 469 US stocks from 2014 to 2018 that moved about as much from week to week.</li>
+      <li><b>4-week 80% range.</b> The range for week k is the last close &times; exp(&plusmn;1.28 s &radic;k), where s is the standard deviation of the last 52 weekly moves. The test goes back week by week, predicts with only the prices known then, and counts how often the price stayed inside. An asset with under 3 years of history gets s from its last 250 daily moves instead.</li>
       <li><b>What was tried and left out.</b> Other ways to set this range were tested on many years of past prices: GARCH, EWMA and HAR volatility models, high and low prices, momentum over 1 to 52 weeks, RSI, moving averages, volume, the VIX and on-chain data. None made it better for coins, gold or single stocks. A HAR model did for stock indices.</li>
       <li><b>Downtrend.</b> No buy zone is shown. You see the level that would repair the trend, and a bounce zone at the recent low that is marked as against the trend and never counted as a setup.</li>
     </ul>
-    <p class="small muted">Fibonacci and indicator levels are widely watched, but the statistical evidence that they predict prices is weak. Treat every level as a reference, not a forecast. Only the 4-week view is a prediction, and its past test is shown with it: the range has held up, the direction has not.</p>
+    <p class="small muted">Fibonacci and indicator levels are widely watched, but the statistical evidence that they predict prices is weak. Treat every level as a reference, not a forecast. Only the 4-week view is a prediction, and its past test is shown with it: the 80% range has held up, the &plusmn;5% range often misses, and the direction is no better than a guess.</p>
   </details>
 
   <details class="card" id="settings">

@@ -737,28 +737,36 @@
   const day = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const px4 = x => { const r = Core.roundSig(x, 4), a = Math.abs(r); return a < 1 ? r.toLocaleString('en-US', { maximumSignificantDigits: 4 }) : r.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: a >= 1000 ? 0 : a >= 100 ? 1 : 2 }); };
   const whole = x => Math.round(x * 100) + '%';
+  const NEAR = '±' + whole(Forecast.NEAR);
+  const HELD_MEANS = '"Held" means that the price at the end of that week was inside. In between, it may have left the range.';
+  const nearCaveat = a => 'The ' + NEAR + ' range is a fixed ' + whole(2 * Forecast.NEAR) + ' wide, whatever ' + esc(a.sym) + ' does, so prices leave it often, above all in weeks 3 and 4. The 80% range under it follows how much ' + esc(a.sym) + ' usually moves. Neither is certain.';
   const SHAPES = ['Rise, then rise', 'Rise, then fall', 'Fall, then rise', 'Fall, then fall'];
   function weeksHTML(a, p, hist, zones) {
     const saved = hist.saved ? '<div class="tags"><span class="tag mid">Saved copy, not live</span></div>' : '';
-    const range = w => px4(w.lo) + ' to ' + px4(w.hi);
+    const range = w => px4(w.lo) + ' to ' + px4(w.hi), dates = (w, k) => 'Week ' + (k + 1) + '<br>' + esc(day(w.end));
+    const wide = (w, close) => '80% range: ' + range(w) + ' (' + pct(w.lo / close - 1) + ' to ' + pct(w.hi / close - 1) + ').';
+    const heldNote = (f, of) => { const low = Math.round(f * 100) < 50; return '<small' + (low ? ' class="miss"' : '') + '>Held ' + whole(f) + ' of ' + of + (low ? ', so it missed more often than it held' : '') + '.</small>'; };
     if (!p.ok) {
       let h = saved + '<p class="note">' + (p.flat ? 'The price has not moved in this history, so nothing can be predicted.' : esc(a.sym) + ' has ' + p.have + ' finished weekly bars, too few to test on its own past (that takes ' + p.need + ', about 3 years).') + '</p>';
       if (p.range) {
-        h += '<p class="caveat">Research only, not financial advice. This 80% range comes from the usual size of its daily moves and it is not certain. The same kind of range held 80 to 84% of the time on 469 US stocks from 2014 to 2018.</p>';
-        h += '<p class="small muted">From the close of ' + esc(dateStr(p.range.asOf)) + ', ' + fmt(p.range.close) + ', and ' + p.range.bars + ' daily bars.</p>';
-        h += '<dl class="rows">' + p.range.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)), '<b class="num">' + range(w) + '</b><small>' + pct(w.lo / p.range.close - 1) + ' to ' + pct(w.hi / p.range.close - 1) + '.' + zonesInside(w, hist) + '</small>')).join('') + '</dl>';
+        const q = p.range;
+        h += '<p class="verdict">' + NEAR + ' range for the next 4 weeks: ' + range(q.near) + '. ' + (q.held ? 'On US stocks that move about as much as ' + esc(a.sym) + ', the price was inside such a range ' + whole(q.held[0]) + ' of the time after 1 week and ' + whole(q.held[3]) + ' after 4 weeks.' : esc(a.sym) + ' moves more than the stocks this was counted on, so how often it holds is not known.') + '</p>';
+        h += '<p class="caveat">Research only, not financial advice. ' + nearCaveat(a) + '</p>';
+        h += '<p class="small muted">From the close of ' + esc(dateStr(q.asOf)) + ', ' + fmt(q.close) + ', and ' + q.bars + ' daily bars.</p>';
+        h += '<dl class="rows">' + q.weeks.map((w, k) => row(dates(w, k), '<b class="num">' + range(q.near) + '</b>' + (q.held ? heldNote(q.held[k], 'weeks on similar stocks') : '') + '<small>' + wide(w, q.close) + zonesInside(w, hist) + '</small>')).join('') + '</dl>';
+        h += '<p class="small muted">' + HELD_MEANS + ' Both ranges were counted on 469 US stocks from 2014 to 2018, not on ' + esc(a.sym) + ' itself. The 80% range held 80 to 84% there.</p>';
       }
       return h + zones;
     }
     const T = p.test, end = p.weeks[3], four = v => '<b class="num">' + v.map(whole).join(' / ') + '</b>';
     let h = saved;
-    h += '<p class="verdict">80% range for the next 4 weeks: ' + range(end) + '. In ' + T.n + ' past weeks, the price 4 weeks later was inside such a range ' + whole(T.inside[3]) + ' of the time.</p>';
-    h += '<p class="caveat">Research only, not financial advice. This range is calculated from past prices and it is not certain. Prices can leave it.</p>';
+    h += '<p class="verdict">' + NEAR + ' range for the next 4 weeks: ' + range(p.near) + '. In ' + T.n + ' past weeks, the price was inside such a range ' + whole(T.near[0]) + ' of the time after 1 week and ' + whole(T.near[3]) + ' after 4 weeks.</p>';
+    h += '<p class="caveat">Research only, not financial advice. ' + nearCaveat(a) + '</p>';
     h += weeksChart(p, hist);
-    h += '<p class="small muted">From the weekly close of ' + esc(dateStr(p.asOf)) + ', ' + fmt(p.close) + '. It changes once a week, when the next weekly bar closes.</p>';
-    h += '<dl class="rows">' + p.weeks.map((w, k) => row('Week ' + (k + 1) + '<br>' + esc(day(w.end)),
-      '<b class="num">' + range(w) + '</b><small>' + pct(w.lo / p.close - 1) + ' to ' + pct(w.hi / p.close - 1) + '. Held ' + whole(T.inside[k]) + ' of past weeks.' + zonesInside(w, hist) + '</small>')).join('') + '</dl>';
-    h += '<p class="small muted">The aim is 80%. ' + T.n + ' past weeks from ' + esc(dateStr(T.from)) + ' were each predicted with only the prices known then. Four-week windows overlap, so they are worth about ' + T.windows + ' separate tests.</p>';
+    h += '<p class="small muted">From the weekly close of ' + esc(dateStr(p.asOf)) + ', ' + fmt(p.close) + '. Solid lines: ' + NEAR + ' range. Dashed lines: 80% range. Both change once a week, when the next weekly bar closes.</p>';
+    h += '<dl class="rows">' + p.weeks.map((w, k) => row(dates(w, k),
+      '<b class="num">' + range(p.near) + '</b>' + heldNote(T.near[k], 'past weeks') + '<small>' + wide(w, p.close) + ' Held ' + whole(T.inside[k]) + '.' + zonesInside(w, hist) + '</small>')).join('') + '</dl>';
+    h += '<p class="small muted">' + HELD_MEANS + ' Both ranges were tested on the same ' + T.n + ' past weeks from ' + esc(dateStr(T.from)) + ', each with only the prices known then. Four-week windows overlap, so they are worth about ' + T.windows + ' separate tests.</p>';
     h += '<p class="note" id="liveNote"></p>' + zones;
     // direction, kept for research
     const two = f => pct(f(0) + f(1)) + ' / ' + pct(f(2) + f(3));
@@ -775,10 +783,10 @@
       row('Average drift', '<b class="num">' + two(() => p.drift) + '</b>') + '</dl></details>';
     return h;
   }
-  // The last 12 weekly closes, the 80% range of the next four and the confluence zones that lie in it.
+  // The last 12 weekly closes, the narrow and the 80% range of the next four weeks and the confluence zones that lie in the 80% range.
   function weeksChart(p, hist) {
     const past = hist.weekly.slice(-12).map(b => b.c), W = 336, H = 178, L = 4, R = 58, top = 12, bot = 26, n = past.length + 4;
-    const all = past.concat(p.weeks.map(w => w.lo), p.weeks.map(w => w.hi)), min = Math.min.apply(null, all), max = Math.max.apply(null, all);
+    const all = past.concat(p.near.lo, p.near.hi, p.weeks.map(w => w.lo), p.weeks.map(w => w.hi)), min = Math.min.apply(null, all), max = Math.max.apply(null, all);
     const X = i => +(L + i * (W - L - R) / (n - 1)).toFixed(1), Y = v => +(top + (max - v) / (max - min || 1) * (H - top - bot)).toFixed(1);
     const i0 = past.length - 1, line = q => q.map((d, i) => (i ? 'L' : 'M') + d[0] + ' ' + d[1]).join(''), end = p.weeks[3];
     const from = [X(i0), Y(p.close)], pts = f => p.weeks.map((w, k) => [X(i0 + k + 1), Y(f(w))]);
@@ -787,11 +795,16 @@
       const y1 = Y(Math.min(z.hi, max)), y2 = Y(Math.max(z.lo, min)), h = Math.max(3, y2 - y1);
       return '<rect class="zone" x="' + X(i0) + '" y="' + ((y1 + y2 - h) / 2).toFixed(1) + '" width="' + (X(i0 + 4) - X(i0)).toFixed(1) + '" height="' + h.toFixed(1) + '"/>';
     }).join('');
-    const label = (v, cls, y) => '<text class="' + cls + '" x="' + (W - R + 6) + '" y="' + (y + 4) + '">' + px4(v) + '</text>';
-    return '<svg class="fan" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Last 12 weekly closes, then the 80% range, ' + px4(end.lo) + ' to ' + px4(end.hi) + ' by ' + esc(day(end.end)) + (zones ? ', with the confluence zones in it' : '') + '">' +
-      '<line class="now" x1="' + X(i0) + '" x2="' + X(i0) + '" y1="' + top + '" y2="' + (H - bot) + '"/><path class="band" d="' + band + '"/>' + zones +
-      '<path class="past" d="' + line(past.map((v, i) => [X(i), Y(v)])) + '"/><path class="edge" d="' + line([from].concat(pts(w => w.hi))) + line([from].concat(pts(w => w.lo))) + '"/>' +
-      label(end.hi, 'main', Y(end.hi)) + label(end.lo, 'main', Y(end.lo)) +
+    const label = (v, cls, y) => '<text class="' + cls + '" x="' + (W - R + 6) + '" y="' + (y + 4).toFixed(1) + '">' + px4(v) + '</text>';
+    // the four prices at the right edge, at least 13 apart so that they never overlap
+    const marks = [[p.near.hi, 'main'], [p.near.lo, 'main'], [end.hi, 'soft'], [end.lo, 'soft']].map(m => ({ v: m[0], cls: m[1], y: Y(m[0]) })).sort((q, r) => q.y - r.y);
+    marks.forEach((m, i) => { if (i) m.y = Math.max(m.y, marks[i - 1].y + 13); });
+    for (let i = 3; i >= 0; i--) marks[i].y = Math.min(marks[i].y, H - bot - 13 * (3 - i));
+    const x4 = X(i0 + 4), nearBox = 'M' + X(i0) + ' ' + Y(p.near.hi) + 'H' + x4 + 'V' + Y(p.near.lo) + 'H' + X(i0) + 'Z', nearEdge = [p.near.hi, p.near.lo].map(v => 'M' + X(i0) + ' ' + Y(v) + 'H' + x4).join('');
+    return '<svg class="fan" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Last 12 weekly closes, then the ' + NEAR + ' range, ' + px4(p.near.lo) + ' to ' + px4(p.near.hi) + ', and the 80% range, ' + px4(end.lo) + ' to ' + px4(end.hi) + ' by ' + esc(day(end.end)) + (zones ? ', with the confluence zones in it' : '') + '">' +
+      '<line class="now" x1="' + X(i0) + '" x2="' + X(i0) + '" y1="' + top + '" y2="' + (H - bot) + '"/><path class="band" d="' + band + '"/><path class="band near" d="' + nearBox + '"/>' + zones +
+      '<path class="past" d="' + line(past.map((v, i) => [X(i), Y(v)])) + '"/><path class="edge" d="' + nearEdge + '"/><path class="edge wide" d="' + line([from].concat(pts(w => w.hi))) + line([from].concat(pts(w => w.lo))) + '"/>' +
+      marks.map(m => label(m.v, m.cls, m.y)).join('') +
       '<text class="soft" x="' + L + '" y="' + (H - 8) + '">' + esc(day(p.asOf - 77 * DAY)) + '</text><text class="soft" text-anchor="middle" x="' + X(i0) + '" y="' + (H - 8) + '">' + esc(day(p.asOf)) + '</text>' +
       '<text class="soft" text-anchor="end" x="' + (W - R + 6) + '" y="' + (H - 8) + '">' + esc(day(end.end)) + '</text></svg>';
   }
@@ -819,7 +832,7 @@
     const w = an.weeks && (an.weeks.ok ? an.weeks : an.weeks.range);
     if (!w) return '';
     const k = w.weeks.findIndex(q => z.lo >= q.lo && z.hi <= q.hi), end = w.weeks[3];
-    return k === 0 ? ' Inside all four weekly 80% ranges.' : k > 0 ? ' Inside the 80% range from week ' + (k + 1) + '.' : z.hi >= end.lo && z.lo <= end.hi ? ' On the edge of the 4-week range.' : ' Outside the 4-week range.';
+    return k === 0 ? ' Inside all four weekly 80% ranges.' : k > 0 ? ' Inside the 80% range from week ' + (k + 1) + '.' : z.hi >= end.lo && z.lo <= end.hi ? ' On the edge of the 4-week 80% range.' : ' Outside the 4-week 80% range.';
   }
   function zonesInside(w, hist) {
     const n = zonesNow(hist).shown.filter(z => z.lo >= w.lo && z.hi <= w.hi).length;
@@ -849,8 +862,9 @@
     const p = an && an[state.horizon];
     if (p && p.ok && lv && state.horizon === 'weeks') {
       const w = (!lv.saved && p.weeks.find(q => q.end + DAY > Date.now())) || p.weeks[lv.saved ? 0 : 3], k = p.weeks.indexOf(w) + 1;
+      const side = q => (lv.price > q.hi ? 'above' : lv.price < q.lo ? 'below' : 'inside');
       el.hidden = false;
-      el.textContent = (lv.saved ? 'The saved price ' : 'The live price ') + fmt(lv.price) + ' is ' + (lv.price > w.hi ? 'above' : lv.price < w.lo ? 'below' : 'inside') + ' the week ' + k + ' range.';
+      el.textContent = (lv.saved ? 'The saved price ' : 'The live price ') + fmt(lv.price) + ' is ' + side(p.near) + ' the ' + NEAR + ' range and ' + side(w) + ' the week ' + k + ' 80% range.';
       return;
     }
     if (!p || !p.ok || !lv || state.horizon === 'long' || !p.zone) { el.hidden = true; return; }

@@ -1,6 +1,6 @@
 # Price monitor
 
-A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods. A 4-week view gives an 80% price range for each of the next four weeks and shows how often such a range held in the past. A direction path from five indicators is kept below it for research.
+A phone-friendly web app that runs in a browser such as Safari. It shows prices for crypto tokens, gold and stocks, with common indicators (EMA, SMA, RSI, Bollinger bands, Fibonacci levels) and entry, exit and DCA levels for short, medium and long holding periods. A 4-week view gives a range of 5% either side of the last close and an 80% price range for each of the next four weeks, and shows how often each held in the past. A direction path from five indicators is kept below it for research.
 
 Confluence zones mark the price areas where moving averages, Fibonacci levels and swing highs or lows meet, below and above the price. Tap an earlier bar to see the zones that were known on that date. In a test on past prices, the price turned at these zones about as often as at random levels, so they are reference areas and not signals.
 
